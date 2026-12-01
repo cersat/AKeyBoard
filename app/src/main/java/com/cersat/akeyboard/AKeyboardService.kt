@@ -172,7 +172,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		val v = view ?: return
 		swipeAlts = null
 		if (text.isNotEmpty() && !text[0].isLetter()) learnLastWord()
-		ic.commitText(text, 1)
+		ic.commitText(if (text == "," && prefs.spaceAfterComma) ", " else text, 1)
 		if (v.shiftState == 1) v.shiftState = 0
 		updateAutoCaps()
 		refreshSuggestions()
@@ -295,6 +295,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			}
 			KeyKind.LANG -> onSwipeLang(1)
 			KeyKind.SETTINGS -> openSettings()
+			KeyKind.CLOSE -> requestHideSelf(0)
 			else -> Unit
 		}
 		v.invalidate()

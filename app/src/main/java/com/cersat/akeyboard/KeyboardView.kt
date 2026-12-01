@@ -94,7 +94,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	private var vibrator: Vibrator? = null
-	private val sounds = KeySounds()
+	private val sounds = KeySounds(context)
+	private var face: Typeface = Typeface.DEFAULT
+	private var geoFace: Typeface? = null
 
 	init {
 		rebuild()
@@ -119,10 +121,32 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			langButton = prefs.langButton,
 			longSymbols = prefs.longPressSymbols,
 		)
+		face = faceFor(layout)
 		rows = KeyboardBuilder.build(layout, page, o)
 		layoutCells()
 		requestLayout()
 		invalidate()
+	}
+
+	/** Для грузинской раскладки берём обычное начертание Noto Sans Georgian: системный запасной шрифт рисует жирно. */
+	private fun faceFor(l: LayoutDef): Typeface {
+		if (l.id != "ka") return Typeface.DEFAULT
+		var g = geoFace
+		if (g == null) {
+			g = try {
+				if (Build.VERSION.SDK_INT >= 26) {
+					Typeface.Builder(context.assets, "fonts/NotoSansGeorgian.ttf")
+						.setFontVariationSettings("'wght' 400")
+						.build()
+				} else {
+					Typeface.createFromAsset(context.assets, "fonts/NotoSansGeorgian.ttf")
+				}
+			} catch (e: Exception) {
+				null
+			}
+			geoFace = g
+		}
+		return g ?: Typeface.DEFAULT
 	}
 
 	override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -171,7 +195,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val w = width.toFloat()
 		if (w <= 0f) return
 		var x = w - padSide
-		for (kind in listOf(KeyKind.SETTINGS)) {
+		for (kind in listOf(KeyKind.CLOSE, KeyKind.SETTINGS)) {
 			barCells.add(Cell(Key(kind), RectF(x - toggleW, 0f, x, barH), -1))
 			x -= toggleW
 		}
@@ -189,6 +213,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	override fun onDraw(canvas: Canvas) {
 		canvas.drawColor(theme.bg)
+		textPaint.typeface = face
+		textPaint.isFakeBoldText = false
 		drawBar(canvas)
 
 		val down = pointers.values.map { it.cell }
@@ -220,7 +246,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			textPaint.color = theme.dim
 			textPaint.textSize = sp(13f)
 			textPaint.textAlign = Paint.Align.LEFT
-			textPaint.typeface = Typeface.DEFAULT
+			textPaint.typeface = face
 			canvas.drawText(layout.name, padSide + 8f * d, barH / 2f + textPaint.textSize / 3f, textPaint)
 			textPaint.textAlign = Paint.Align.CENTER
 		}
@@ -234,17 +260,18 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 						paint.color = theme.pressed
 						canvas.drawRoundRect(tmp, radius, radius, paint)
 					}
-					textPaint.color = if (i == 1) theme.text else theme.dim
+					textPaint.color = if (i == 2) theme.text else theme.dim
 					textPaint.textSize = sp(16f)
-					textPaint.typeface = if (i == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+					textPaint.typeface = face
 					canvas.drawText(fit(k.label, c.rect.width() - 8f * d), c.rect.centerX(), barH / 2f + textPaint.textSize * 0.35f, textPaint)
-					textPaint.typeface = Typeface.DEFAULT
-					if (i > 1) {
+					textPaint.typeface = face
+					if (i > 2) {
 						stroke.color = theme.dim
 						stroke.strokeWidth = 1f * d
 						canvas.drawLine(c.rect.left, barH * 0.28f, c.rect.left, barH * 0.72f, stroke)
 					}
 				}
+				KeyKind.CLOSE -> drawClose(canvas, c.rect.centerX(), c.rect.centerY(), 7f * d, if (isPressed) theme.text else theme.dim)
 				KeyKind.SETTINGS -> drawGear(canvas, c.rect.centerX(), c.rect.centerY(), 8f * d, if (isPressed) theme.text else theme.dim)
 				else -> Unit
 			}
@@ -423,6 +450,16 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		canvas.drawOval(tmp, stroke)
 	}
 
+	private fun drawClose(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+		prep(color, 2.2f * d)
+		path.reset()
+		path.moveTo(cx - s, cy - s * 0.45f)
+		path.lineTo(cx, cy + s * 0.55f)
+		path.lineTo(cx + s, cy - s * 0.45f)
+		canvas.drawPath(path, stroke)
+		canvas.drawLine(cx - s, cy + s * 1.1f, cx + s, cy + s * 1.1f, stroke)
+	}
+
 	private fun drawGear(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
 		prep(color, 2f * d)
 		canvas.drawCircle(cx, cy, s * 0.55f, stroke)
@@ -596,7 +633,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val r = object : Runnable {
 			override fun run() {
 				listener?.onAction(KeyKind.DEL)
-				feedback(KeyKind.DEL)
+				feedback(KeyKind.DEL, prefs.delRepeatSound)
 				handler.postDelayed(this, 45)
 			}
 		}
@@ -642,10 +679,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	// ---------- отклик ----------
 
-	private fun feedback(kind: KeyKind) {
+	private fun feedback(kind: KeyKind, sound: Boolean = true) {
 		val ms = prefs.vibration
 		if (ms > 0) vibrate(ms)
-		if (prefs.sound) sounds.play(kind, prefs.soundVolume)
+		if (prefs.sound && (sound || kind != KeyKind.DEL)) sounds.play(kind, prefs.soundVolume, prefs.soundStyle)
 	}
 
 	private fun vibrate(ms: Int) {

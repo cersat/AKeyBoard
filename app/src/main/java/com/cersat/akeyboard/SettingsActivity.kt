@@ -2,6 +2,7 @@ package com.cersat.akeyboard
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -33,7 +34,8 @@ class SettingsActivity : Activity() {
 	private val bg = 0xFF121214.toInt()
 	private val fg = 0xFFECECF1.toInt()
 	private val dim = 0xFF8A8DA0.toInt()
-	private val accent = 0xFF6C9BFF.toInt()
+	private val accent: Int get() = prefs.accentColor
+	private val previewSounds by lazy { KeySounds(this) }
 
 	private val d get() = resources.displayMetrics.density
 
@@ -94,6 +96,7 @@ class SettingsActivity : Activity() {
 				setTextColor(fg)
 				tag = id
 			}
+			tint(rb)
 			group.addView(rb)
 			radios[id] = rb
 			if (prefs.theme == id) rb.isChecked = true
@@ -127,6 +130,7 @@ class SettingsActivity : Activity() {
 					prefs.theme = "color"
 					radios["color"]?.isChecked = true
 					hex.setText(String.format("#%06X", c and 0xFFFFFF))
+					recreate()
 				}
 			}
 			val lp = LinearLayout.LayoutParams(dp(34), dp(34))
@@ -141,6 +145,7 @@ class SettingsActivity : Activity() {
 				prefs.accentColor = c or 0xFF000000.toInt()
 				prefs.theme = "color"
 				radios["color"]?.isChecked = true
+				recreate()
 			} catch (e: IllegalArgumentException) {
 				hex.error = "Нужен формат #RRGGBB"
 			}
@@ -154,6 +159,7 @@ class SettingsActivity : Activity() {
 		section("Ввод")
 		toggle("Заглавная буква в начале предложения", prefs.autoCaps) { prefs.autoCaps = it }
 		toggle("Двойной пробел ставит точку", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it }
+		toggle("Ставить пробел после запятой", prefs.spaceAfterComma) { prefs.spaceAfterComma = it }
 		toggle("Подсказки слов (автодополнение)", prefs.suggestions) { prefs.suggestions = it }
 		toggle("Свайп по буквам для набора слова", prefs.swipeTyping) { prefs.swipeTyping = it }
 		toggle("Показывать клавишу твёрдого знака (ъ)", prefs.showHardSign) { prefs.showHardSign = it }
@@ -163,6 +169,25 @@ class SettingsActivity : Activity() {
 		section("Отклик")
 		seek("Вибрация (0 = выкл.)", 0, 40, prefs.vibration, " мс") { prefs.vibration = it }
 		toggle("Звук нажатий", prefs.sound) { prefs.sound = it }
+		note("Звук нажатий (нажми, чтобы послушать):")
+		val sg = RadioGroup(this)
+		for ((id, name) in KeySounds.STYLES) {
+			val rb = RadioButton(this).apply {
+				text = name
+				setTextColor(fg)
+				tag = id
+			}
+			tint(rb)
+			sg.addView(rb)
+			if (prefs.soundStyle == id) rb.isChecked = true
+		}
+		sg.setOnCheckedChangeListener { g, checked ->
+			val id = g.findViewById<RadioButton>(checked).tag as String
+			prefs.soundStyle = id
+			previewSounds.play(KeyKind.CHAR, prefs.soundVolume, id)
+		}
+		root.addView(sg)
+		toggle("Повторять звук при зажатии клавиши стирания", prefs.delRepeatSound) { prefs.delRepeatSound = it }
 		seek("Громкость звука", 5, 100, prefs.soundVolume, "%") { prefs.soundVolume = it }
 
 		section("Проверка")
@@ -180,6 +205,23 @@ class SettingsActivity : Activity() {
 	}
 
 	private fun dp(v: Int) = (v * d).toInt()
+
+	/** Красит переключатели, флажки, радиокнопки и ползунки в акцентный цвет. */
+	private fun tint(v: View) {
+		val c = ColorStateList.valueOf(accent)
+		val track = ColorStateList.valueOf((accent and 0x00FFFFFF) or 0x66000000)
+		when (v) {
+			is Switch -> {
+				v.thumbTintList = c
+				v.trackTintList = track
+			}
+			is CompoundButton -> v.buttonTintList = c
+			is SeekBar -> {
+				v.progressTintList = c
+				v.thumbTintList = c
+			}
+		}
+	}
 
 	private fun title(s: String) {
 		root.addView(
@@ -221,7 +263,7 @@ class SettingsActivity : Activity() {
 			setTextColor(Color.WHITE)
 			background = GradientDrawable().apply {
 				cornerRadius = dp(10).toFloat()
-				setColor(0xFF2F4A8A.toInt())
+				setColor(accent)
 			}
 			setOnClickListener { onClick() }
 		}
@@ -238,6 +280,7 @@ class SettingsActivity : Activity() {
 			setPadding(0, dp(8), 0, dp(8))
 			setOnCheckedChangeListener { _, on -> onChange(on) }
 		}
+		tint(sw)
 		root.addView(sw)
 		return sw
 	}
@@ -261,8 +304,14 @@ class SettingsActivity : Activity() {
 				override fun onStopTrackingTouch(sb: SeekBar) = Unit
 			})
 		}
+		tint(bar)
 		root.addView(label)
 		root.addView(bar)
+	}
+
+	override fun onDestroy() {
+		previewSounds.release()
+		super.onDestroy()
 	}
 
 	// ---------- обновления ----------
@@ -288,7 +337,7 @@ class SettingsActivity : Activity() {
 			visibility = View.GONE
 			background = GradientDrawable().apply {
 				cornerRadius = dp(10).toFloat()
-				setColor(0xFF2E7D32.toInt())
+				setColor(accent)
 			}
 			setOnClickListener { startUpdate() }
 		}

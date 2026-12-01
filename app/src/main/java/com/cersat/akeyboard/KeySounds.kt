@@ -1,30 +1,62 @@
 package com.cersat.akeyboard
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Собственный звук нажатий: короткий щелчок, сгенерированный в коде.
- * Не зависит от системной настройки «звуки при касании».
+ * Собственные звуки нажатий, сгенерированные в коде. Не зависят от системной
+ * настройки «звуки при касании» (кроме стиля «system»).
  */
-class KeySounds {
-	private class Click(val track: AudioTrack)
+class KeySounds(context: Context) {
 
+	companion object {
+		val STYLES = listOf(
+			"click" to "Щелчок",
+			"soft" to "Мягкий",
+			"wood" to "Деревянный",
+			"tick" to "Тик",
+			"system" to "Системный",
+		)
+	}
+
+	private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 	private val rate = 44100
-	private val clicks = HashMap<KeyKind, Click>()
-	private var volume = -1
+	private val tracks = HashMap<KeyKind, AudioTrack>()
+	private var builtStyle = ""
+	private var builtVolume = -1
 
-	private fun make(freq: Double, ms: Int, vol: Float): Click {
-		val n = rate * ms / 1000
+	/** Параметры стиля: базовая частота, длина мс, затухание, вторая гармоника. */
+	private class Spec(val freq: Double, val ms: Int, val decay: Double, val overtone: Double, val gain: Float)
+
+	private fun spec(style: String, kind: KeyKind): Spec {
+		val k = when (kind) {
+			KeyKind.SPACE -> 0.65
+			KeyKind.DEL -> 0.55
+			KeyKind.ENTER -> 0.85
+			else -> 1.0
+		}
+		return when (style) {
+			"soft" -> Spec(600.0 * k, 50, 80.0, 0.0, 0.9f)
+			"wood" -> Spec(900.0 * k, 32, 220.0, 0.55, 1f)
+			"tick" -> Spec(3000.0 * k, 14, 420.0, 0.0, 0.8f)
+			else -> Spec(1800.0 * k, 28, 180.0, 0.0, 1f)
+		}
+	}
+
+	private fun make(sp: Spec, vol: Float): AudioTrack {
+		val n = rate * sp.ms / 1000
 		val data = ShortArray(n)
 		for (i in 0 until n) {
 			val t = i.toDouble() / rate
-			val env = exp(-t * 180.0)
-			data[i] = (sin(2 * PI * freq * t) * env * 32000 * vol).toInt().toShort()
+			val env = exp(-t * sp.decay)
+			val v = sin(2 * PI * sp.freq * t) + sp.overtone * sin(2 * PI * sp.freq * 1.9 * t)
+			data[i] = (v / (1.0 + sp.overtone) * env * 32000 * vol * sp.gain).toInt().toShort()
 		}
 		val track = AudioTrack.Builder()
 			.setAudioAttributes(
@@ -44,40 +76,52 @@ class KeySounds {
 			.setTransferMode(AudioTrack.MODE_STATIC)
 			.build()
 		track.write(data, 0, n)
-		return Click(track)
+		return track
 	}
 
-	private fun ensure(percent: Int) {
-		if (volume == percent && clicks.isNotEmpty()) return
+	private fun ensure(style: String, percent: Int) {
+		if (builtStyle == style && builtVolume == percent && tracks.isNotEmpty()) return
 		release()
-		volume = percent
+		builtStyle = style
+		builtVolume = percent
 		val v = percent.coerceIn(5, 100) / 100f
-		clicks[KeyKind.CHAR] = make(1800.0, 28, v)
-		clicks[KeyKind.SPACE] = make(1200.0, 34, v)
-		clicks[KeyKind.DEL] = make(1000.0, 34, v)
-		clicks[KeyKind.ENTER] = make(1500.0, 40, v)
+		for (k in listOf(KeyKind.CHAR, KeyKind.SPACE, KeyKind.DEL, KeyKind.ENTER)) {
+			tracks[k] = make(spec(style, k), v)
+		}
 	}
 
-	fun play(kind: KeyKind, percent: Int) {
+	fun play(kind: KeyKind, percent: Int, style: String) {
 		try {
-			ensure(percent)
-			val c = clicks[kind] ?: clicks[KeyKind.CHAR] ?: return
-			c.track.stop()
-			c.track.reloadStaticData()
-			c.track.play()
+			if (style == "system") {
+				val fx = when (kind) {
+					KeyKind.SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR
+					KeyKind.DEL -> AudioManager.FX_KEYPRESS_DELETE
+					KeyKind.ENTER -> AudioManager.FX_KEYPRESS_RETURN
+					else -> AudioManager.FX_KEYPRESS_STANDARD
+				}
+				audio.playSoundEffect(fx, percent / 100f)
+				return
+			}
+			ensure(style, percent)
+			val t = tracks[kind] ?: tracks[KeyKind.CHAR] ?: return
+			t.stop()
+			t.reloadStaticData()
+			t.play()
 		} catch (e: Exception) {
 			// звук не критичен
 		}
 	}
 
 	fun release() {
-		for (c in clicks.values) {
+		for (t in tracks.values) {
 			try {
-				c.track.release()
+				t.release()
 			} catch (e: Exception) {
 				// уже освобождён
 			}
 		}
-		clicks.clear()
+		tracks.clear()
+		builtStyle = ""
+		builtVolume = -1
 	}
 }

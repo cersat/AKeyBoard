@@ -36,6 +36,20 @@ class Prefs(context: Context) {
 		get() = sp.getInt("lp", 350)
 		set(v) = sp.edit().putInt("lp", v).apply()
 
+	/** Стиль звука: click, soft, wood, tick, system. */
+	var soundStyle: String
+		get() = sp.getString("soundstyle", "click")!!
+		set(v) = sp.edit().putString("soundstyle", v).apply()
+
+	/** Повторять звук, пока зажата клавиша стирания. */
+	var delRepeatSound: Boolean
+		get() = sp.getBoolean("delrepeatsound", true)
+		set(v) = sp.edit().putBoolean("delrepeatsound", v).apply()
+
+	var spaceAfterComma: Boolean
+		get() = sp.getBoolean("spaceaftercomma", false)
+		set(v) = sp.edit().putBoolean("spaceaftercomma", v).apply()
+
 	var sound: Boolean
 		get() = sp.getBoolean("sound", false)
 		set(v) = sp.edit().putBoolean("sound", v).apply()

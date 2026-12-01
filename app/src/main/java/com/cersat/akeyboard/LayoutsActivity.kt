@@ -1,6 +1,7 @@
 package com.cersat.akeyboard
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.util.TypedValue
 import android.widget.CheckBox
@@ -48,6 +49,7 @@ class LayoutsActivity : Activity() {
 				text = "${l.name}  (${l.id})"
 				setTextColor(fg)
 				isChecked = l.id in enabled
+				buttonTintList = ColorStateList.valueOf(prefs.accentColor)
 			}
 			cb.setOnCheckedChangeListener { b, on ->
 				if (on) enabled.add(l.id) else enabled.remove(l.id)

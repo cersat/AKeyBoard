@@ -1,6 +1,6 @@
 package com.cersat.akeyboard
 
-enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST }
+enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST, CLOSE }
 
 /** Ряд клавиш; hf — высота ряда относительно обычной. */
 class Row(val keys: List<Key>, val hf: Float = 1f)
@@ -206,6 +206,24 @@ object Layouts {
 			"a:ā c:č e:ē g:ģ i:ī k:ķ l:ļ n:ņ s:š u:ū z:ž",
 		),
 		def(
+			"ca", "Català", QWERTY_1, QWERTY_2, QWERTY_3,
+			"a:àá c:ç e:éè i:íï l:ŀ n:ñ o:òó u:úü",
+		),
+		def(
+			"id", "Bahasa Indonesia", QWERTY_1, QWERTY_2, QWERTY_3,
+		),
+		def(
+			"et", "Eesti", "q w e r t y u i o p ü õ", "a s d f g h j k l ö ä", QWERTY_3,
+			"s:š z:ž",
+		),
+		def(
+			"is", "Íslenska", "q w e r t y u i o p ð", "a s d f g h j k l æ ö", "z x c v b n m þ",
+			"a:á e:é i:í o:ó u:ú y:ý",
+		),
+		def(
+			"mk", "Македонски", "љ њ е р т ѕ у и о п ш ѓ", "а с д ф г х ј к л ч ќ ж", "з џ ц в б н м",
+		),
+		def(
 			"en-dvorak", "English (Dvorak)", "' , . p y f g c r l", "a o e u i d h t n s", "; q j k x b m w v z",
 			"a:àáâãäåæā e:éèêëēę i:ìíîïī o:òóôõöøœō u:ùúûüū",
 		),
@@ -239,14 +257,16 @@ object KeyboardBuilder {
 
 	/** Панель знаков (зажатие точки или запятой): два ряда по 10. */
 	private val SIGN_PANEL = listOf(
-		"_", "?", "!", ":", ";", "'", "\"", "-", "(", ")",
-		"/", "@", "#", "&", "%", "*", "+", "=", ",", "\u2026",
+		"_", ":", ";", "'", "\"", "-", "(", ")", "/", "@",
+		"#", "&", "%", "*", "+", "=", "?", ",", "!", "\u2026",
 	)
 
 	/** Символы по позициям букв: зажатие любой буквенной клавиши даёт минимум один символ. */
-	private val ROW1_SYMS = keysOf("! @ # $ % ^ & * ( ) _ + =")
-	private val ROW2_SYMS = keysOf("- _ = + [ ] { } ; : ' \" |")
-	private val ROW3_SYMS = keysOf("< > / \\ | ? ! ~ ` ^ , .")
+	// "" - у этой позиции своего символа нет (запасной даётся только клавише без вариантов)
+	private val ROW1_SYMS = listOf("!", "@", "#", "$", "", "^", "&", "*", "(", ")", "_", "+", "=")
+	private val ROW2_SYMS = listOf("-", "%", "=", "+", "[", "]", "{", "}", ";", ":", "'", "\"", "|")
+	private val ROW3_SYMS = listOf("<", ">", "/", "\\", "|", "?", "", "~", "`", "^", ",", ".")
+	private val SPARE_SYMS = listOf("\u00A7", "\u00B0", "~", "`", "\u00D7", "\u00F7")
 
 	private val DIGIT_ALTS = mapOf(
 		"1" to listOf("¹", "½", "⅓", "¼", "₁"),
@@ -378,9 +398,14 @@ object KeyboardBuilder {
 		}
 		val sym = pool[i % pool.size]
 		val digit = if (rowNo == 1 && !o.numberRow && i < 10) ((i + 1) % 10).toString() else null
-		val extra = listOfNotNull(digit, sym)
-		val all = (accents + extra).distinct().filter { it != label }
-		return Key(KeyKind.CHAR, label, 1f, if (o.longSymbols) all else emptyList(), true, digit ?: sym)
+		var all = (accents + listOfNotNull(digit, sym.ifEmpty { null })).distinct().filter { it != label }
+		var hint = digit ?: sym.ifEmpty { null }
+		if (all.isEmpty()) {
+			val spare = SPARE_SYMS[(rowNo * 3 + i) % SPARE_SYMS.size]
+			all = listOf(spare)
+			hint = spare
+		}
+		return Key(KeyKind.CHAR, label, 1f, if (o.longSymbols) all else emptyList(), true, hint)
 	}
 
 	private fun keyRow(
