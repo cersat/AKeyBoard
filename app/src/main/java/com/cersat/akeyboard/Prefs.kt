@@ -1,0 +1,62 @@
+package com.cersat.akeyboard
+
+import android.content.Context
+import android.content.SharedPreferences
+
+class Prefs(context: Context) {
+	private val sp: SharedPreferences =
+		context.applicationContext.getSharedPreferences("akeyboard", Context.MODE_PRIVATE)
+
+	var enabledLayouts: List<String>
+		get() {
+			val ids = sp.getString("layouts", "en,ru")!!.split(",").filter { id -> Layouts.byId(id) != null }
+			return ids.ifEmpty { listOf("en") }
+		}
+		set(v) = sp.edit().putString("layouts", v.joinToString(",")).apply()
+
+	var currentLayout: String
+		get() = sp.getString("current", "en")!!
+		set(v) = sp.edit().putString("current", v).apply()
+
+	var theme: String
+		get() = sp.getString("theme", "dark")!!
+		set(v) = sp.edit().putString("theme", v).apply()
+
+	/** Высота клавиш в процентах от стандартной. */
+	var height: Int
+		get() = sp.getInt("height", 100)
+		set(v) = sp.edit().putInt("height", v).apply()
+
+	/** Длительность вибрации в мс, 0 = выключено. */
+	var vibration: Int
+		get() = sp.getInt("vib", 12)
+		set(v) = sp.edit().putInt("vib", v).apply()
+
+	var longPressDelay: Int
+		get() = sp.getInt("lp", 350)
+		set(v) = sp.edit().putInt("lp", v).apply()
+
+	var sound: Boolean
+		get() = sp.getBoolean("sound", false)
+		set(v) = sp.edit().putBoolean("sound", v).apply()
+
+	var preview: Boolean
+		get() = sp.getBoolean("preview", true)
+		set(v) = sp.edit().putBoolean("preview", v).apply()
+
+	var numberRow: Boolean
+		get() = sp.getBoolean("numrow", true)
+		set(v) = sp.edit().putBoolean("numrow", v).apply()
+
+	var autoCaps: Boolean
+		get() = sp.getBoolean("autocaps", true)
+		set(v) = sp.edit().putBoolean("autocaps", v).apply()
+
+	var doubleSpacePeriod: Boolean
+		get() = sp.getBoolean("dblspace", true)
+		set(v) = sp.edit().putBoolean("dblspace", v).apply()
+
+	var hints: Boolean
+		get() = sp.getBoolean("hints", true)
+		set(v) = sp.edit().putBoolean("hints", v).apply()
+}
