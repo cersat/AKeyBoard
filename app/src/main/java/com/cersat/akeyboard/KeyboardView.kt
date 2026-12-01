@@ -5,7 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.media.AudioManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +16,7 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import kotlin.math.abs
 
 class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
@@ -23,19 +24,36 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		fun onText(text: String)
 		fun onAction(kind: KeyKind)
 		fun onLongAction(kind: KeyKind)
+		fun onSuggestion(word: String)
+
+		/** Свайп по буквам: trail — буквы клавиш по пути пальца. */
+		fun onSwipe(trail: List<String>)
+
+		/** Свайп по пробелу: dir = 1 вперёд, -1 назад. */
+		fun onSwipeLang(dir: Int)
 	}
 
 	private class Cell(val key: Key, val rect: RectF, val row: Int)
 
-	private class Ptr(var cell: Cell) {
+	private class Ptr(var cell: Cell, val startX: Float) {
 		var longShown = false
 		var consumed = false
 		var alts: List<String> = emptyList()
 		var sel = 0
 		var popupLeft = 0f
 		var popupCellW = 0f
+		var popupCellH = 0f
+		var popupTop = 0f
+		var popupCols = 1
+		var popupRows = 1
 		var longRunnable: Runnable? = null
 		var repeatRunnable: Runnable? = null
+
+		var trailValid = false
+		val trail = ArrayList<String>()
+		var swiping = false
+		val pts = ArrayList<Float>()
+		var spaceX = startX
 	}
 
 	var listener: Listener? = null
@@ -45,21 +63,23 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	var shiftState = 0 // 0 выкл, 1 одна буква, 2 caps
 	var enterLabel: String? = null
 
-	private var theme = Theme.of(prefs.theme)
-	private var rows: List<List<Key>> = emptyList()
+	private var theme = Theme.of(prefs.theme, prefs.accentColor)
+	private var rows: List<Row> = emptyList()
 	private val cells = ArrayList<Cell>()
+	private val barCells = ArrayList<Cell>()
+	private var suggestions: List<String> = emptyList()
 	private val pointers = HashMap<Int, Ptr>()
 	private val handler = Handler(Looper.getMainLooper())
 	private var navInset = 0
 
 	private val d = resources.displayMetrics.density
-	private val barH = 40f * d
+	private val barH = 44f * d
 	private val gap = 1.5f * d
 	private val radius = 6f * d
 	private val padSide = 3f * d
 	private val padBottom = 6f * d
+	private val toggleW = 38f * d
 
-	private val gearCell: Cell
 	private val rectBg = RectF()
 	private val tmp = RectF()
 	private val path = Path()
@@ -73,10 +93,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	private var vibrator: Vibrator? = null
-	private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+	private val sounds = KeySounds()
 
 	init {
-		gearCell = Cell(Key(KeyKind.SETTINGS), RectF(), -1)
 		rebuild()
 	}
 
@@ -84,9 +103,22 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	private fun keyHeight() = 48f * d * prefs.height / 100f
 
+	fun setSuggestions(list: List<String>) {
+		if (list == suggestions) return
+		suggestions = list
+		layoutBar()
+		invalidate()
+	}
+
 	fun rebuild() {
-		theme = Theme.of(prefs.theme)
-		rows = KeyboardBuilder.build(layout, page, prefs.numberRow)
+		theme = Theme.of(prefs.theme, prefs.accentColor)
+		val o = BuildOptions(
+			numberRow = prefs.numberRow,
+			showHardSign = prefs.showHardSign,
+			langButton = prefs.langMode != "swipe",
+			longSymbols = prefs.longPressSymbols,
+		)
+		rows = KeyboardBuilder.build(layout, page, o)
 		layoutCells()
 		requestLayout()
 		invalidate()
@@ -104,7 +136,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
 		val w = MeasureSpec.getSize(widthMeasureSpec)
-		val h = barH + rows.size * keyHeight() + padBottom + navInset
+		val h = barH + rows.sumOf { it.hf.toDouble() }.toFloat() * keyHeight() + padBottom + navInset
 		setMeasuredDimension(w, h.toInt())
 	}
 
@@ -118,32 +150,45 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		if (w <= 0f) return
 		val kh = keyHeight()
 		val usable = w - 2 * padSide
+		var y = barH
 		for ((r, row) in rows.withIndex()) {
-			val total = row.sumOf { it.weight.toDouble() }.toFloat()
+			val rh = kh * row.hf
+			val total = row.keys.sumOf { it.weight.toDouble() }.toFloat()
 			var x = padSide
-			val y = barH + r * kh
-			for (k in row) {
+			for (k in row.keys) {
 				val kw = usable * k.weight / total
-				cells.add(Cell(k, RectF(x, y, x + kw, y + kh), r))
+				cells.add(Cell(k, RectF(x, y, x + kw, y + rh), r))
 				x += kw
 			}
+			y += rh
 		}
-		val g = 40f * d
-		gearCell.rect.set(w - g - padSide, 0f, w - padSide, barH)
+		layoutBar()
+	}
+
+	private fun layoutBar() {
+		barCells.clear()
+		val w = width.toFloat()
+		if (w <= 0f) return
+		var x = w - padSide
+		for (kind in listOf(KeyKind.SETTINGS)) {
+			barCells.add(Cell(Key(kind), RectF(x - toggleW, 0f, x, barH), -1))
+			x -= toggleW
+		}
+		val left = padSide
+		val area = x - left
+		if (suggestions.isNotEmpty()) {
+			val cw = area / suggestions.size
+			for ((i, s) in suggestions.withIndex()) {
+				barCells.add(Cell(Key(KeyKind.SUGGEST, s), RectF(left + i * cw, 0f, left + (i + 1) * cw, barH), -1))
+			}
+		}
 	}
 
 	// ---------- отрисовка ----------
 
 	override fun onDraw(canvas: Canvas) {
 		canvas.drawColor(theme.bg)
-
-		// верхняя полоса: название раскладки и шестерёнка
-		textPaint.color = theme.dim
-		textPaint.textSize = sp(13f)
-		textPaint.textAlign = Paint.Align.LEFT
-		canvas.drawText(layout.name, padSide + 8f * d, barH / 2f + textPaint.textSize / 3f, textPaint)
-		textPaint.textAlign = Paint.Align.CENTER
-		drawGear(canvas, gearCell.rect.centerX(), gearCell.rect.centerY(), 8f * d, theme.dim)
+		drawBar(canvas)
 
 		val down = pointers.values.map { it.cell }
 		for (c in cells) {
@@ -162,9 +207,54 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		}
 
 		for (p in pointers.values) {
-			if (p.longShown) drawAltPopup(canvas, p)
-			else if (prefs.preview && p.cell.key.kind == KeyKind.CHAR) drawPreview(canvas, p.cell)
+			if (p.swiping) drawTrail(canvas, p)
+			else if (p.longShown) drawAltPopup(canvas, p)
+			else if (prefs.preview && p.cell.row >= 0 && p.cell.key.kind == KeyKind.CHAR) drawPreview(canvas, p.cell)
 		}
+	}
+
+	private fun drawBar(canvas: Canvas) {
+		val pressed = pointers.values.map { it.cell.key }
+		if (suggestions.isEmpty()) {
+			textPaint.color = theme.dim
+			textPaint.textSize = sp(13f)
+			textPaint.textAlign = Paint.Align.LEFT
+			textPaint.typeface = Typeface.DEFAULT
+			canvas.drawText(layout.name, padSide + 8f * d, barH / 2f + textPaint.textSize / 3f, textPaint)
+			textPaint.textAlign = Paint.Align.CENTER
+		}
+		for ((i, c) in barCells.withIndex()) {
+			val k = c.key
+			val isPressed = pressed.any { it === k }
+			when (k.kind) {
+				KeyKind.SUGGEST -> {
+					if (isPressed) {
+						tmp.set(c.rect.left + gap, c.rect.top + 4f * d, c.rect.right - gap, c.rect.bottom - 4f * d)
+						paint.color = theme.pressed
+						canvas.drawRoundRect(tmp, radius, radius, paint)
+					}
+					textPaint.color = if (i == 1) theme.text else theme.dim
+					textPaint.textSize = sp(16f)
+					textPaint.typeface = if (i == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+					canvas.drawText(fit(k.label, c.rect.width() - 8f * d), c.rect.centerX(), barH / 2f + textPaint.textSize * 0.35f, textPaint)
+					textPaint.typeface = Typeface.DEFAULT
+					if (i > 1) {
+						stroke.color = theme.dim
+						stroke.strokeWidth = 1f * d
+						canvas.drawLine(c.rect.left, barH * 0.28f, c.rect.left, barH * 0.72f, stroke)
+					}
+				}
+				KeyKind.SETTINGS -> drawGear(canvas, c.rect.centerX(), c.rect.centerY(), 8f * d, if (isPressed) theme.text else theme.dim)
+				else -> Unit
+			}
+		}
+	}
+
+	private fun fit(s: String, maxW: Float): String {
+		if (textPaint.measureText(s) <= maxW) return s
+		var t = s
+		while (t.length > 1 && textPaint.measureText("$t…") > maxW) t = t.dropLast(1)
+		return "$t…"
 	}
 
 	private fun label(k: Key): String =
@@ -180,10 +270,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				textPaint.color = theme.text
 				textPaint.textSize = sp(if (k.letter || k.label.length == 1) 22f else 18f)
 				canvas.drawText(label(k), cx, cy + textPaint.textSize * 0.35f, textPaint)
-				if (prefs.hints && k.alts.isNotEmpty() && c.row >= 0) {
+				if (prefs.hints && k.alts.isNotEmpty() && r.height() > 30f * d) {
 					textPaint.color = theme.dim
 					textPaint.textSize = sp(10f)
-					val hint = if (k.letter && shiftState != 0) layout.shifted(k.alts[0]) else k.alts[0]
+					val h = k.hint ?: k.alts[0]
+					val hint = if (k.letter && shiftState != 0) layout.shifted(h) else h
 					canvas.drawText(hint, r.right - 9f * d, r.top + 13f * d, textPaint)
 				}
 			}
@@ -212,6 +303,22 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		}
 	}
 
+	private fun drawTrail(canvas: Canvas, p: Ptr) {
+		if (p.pts.size < 4) return
+		path.reset()
+		path.moveTo(p.pts[0], p.pts[1])
+		var i = 2
+		while (i + 1 < p.pts.size) {
+			path.lineTo(p.pts[i], p.pts[i + 1])
+			i += 2
+		}
+		stroke.color = theme.accent
+		stroke.strokeWidth = 5f * d
+		stroke.alpha = 170
+		canvas.drawPath(path, stroke)
+		stroke.alpha = 255
+	}
+
 	private fun drawPreview(canvas: Canvas, c: Cell) {
 		val w = c.rect.width() * 1.25f
 		val h = keyHeight() * 1.15f
@@ -228,20 +335,23 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	private fun drawAltPopup(canvas: Canvas, p: Ptr) {
 		val cw = p.popupCellW
-		val h = keyHeight() * 1.1f
-		val top = maxOf(0f, p.cell.rect.top - h - 2f * d)
-		rectBg.set(p.popupLeft, top, p.popupLeft + cw * p.alts.size, top + h)
+		val ch = p.popupCellH
+		rectBg.set(p.popupLeft, p.popupTop, p.popupLeft + cw * p.popupCols, p.popupTop + ch * p.popupRows)
 		paint.color = theme.popup
 		canvas.drawRoundRect(rectBg, radius * 1.5f, radius * 1.5f, paint)
 		for ((i, a) in p.alts.withIndex()) {
+			val col = i % p.popupCols
+			val row = i / p.popupCols
+			val l = p.popupLeft + col * cw
+			val t = p.popupTop + row * ch
 			if (i == p.sel) {
-				tmp.set(p.popupLeft + i * cw + 3f * d, top + 3f * d, p.popupLeft + (i + 1) * cw - 3f * d, top + h - 3f * d)
+				tmp.set(l + 3f * d, t + 3f * d, l + cw - 3f * d, t + ch - 3f * d)
 				paint.color = theme.accent
 				canvas.drawRoundRect(tmp, radius, radius, paint)
 			}
 			textPaint.color = if (i == p.sel) 0xFFFFFFFF.toInt() else theme.text
-			textPaint.textSize = sp(24f)
-			canvas.drawText(a, p.popupLeft + i * cw + cw / 2f, top + h / 2f + textPaint.textSize * 0.35f, textPaint)
+			textPaint.textSize = sp(if (p.popupRows > 1) 20f else 24f)
+			canvas.drawText(a, l + cw / 2f, t + ch / 2f + textPaint.textSize * 0.35f, textPaint)
 		}
 	}
 
@@ -250,6 +360,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private fun prep(color: Int, width: Float) {
 		stroke.color = color
 		stroke.strokeWidth = width
+		stroke.alpha = 255
 	}
 
 	private fun drawShift(canvas: Canvas, cx: Float, cy: Float, s: Float, state: Int) {
@@ -327,8 +438,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private fun hit(x: Float, y: Float, allowBar: Boolean): Cell? {
 		if (cells.isEmpty()) return null
 		if (y < barH) {
-			if (allowBar && gearCell.rect.contains(x, y)) return gearCell
-			if (allowBar) return null
+			if (!allowBar) return null
+			return barCells.firstOrNull { it.rect.contains(x, y) }
 		}
 		val cy = y.coerceIn(barH + 1f, height.toFloat() - navInset - padBottom - 1f)
 		val cx = x.coerceIn(1f, width - 1f)
@@ -357,7 +468,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				onDown(e.getPointerId(i), e.getX(i), e.getY(i))
 			}
 			MotionEvent.ACTION_MOVE -> {
-				for (i in 0 until e.pointerCount) onMove(e.getPointerId(i), e.getX(i), e.getY(i))
+				for (i in 0 until e.pointerCount) {
+					val id = e.getPointerId(i)
+					for (h in 0 until e.historySize) onMove(id, e.getHistoricalX(i, h), e.getHistoricalY(i, h))
+					onMove(id, e.getX(i), e.getY(i))
+				}
 			}
 			MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
 				val i = e.actionIndex
@@ -368,10 +483,18 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		return true
 	}
 
+	private fun isLetterKey(c: Cell) = c.key.kind == KeyKind.CHAR && c.key.letter
+
 	private fun onDown(id: Int, x: Float, y: Float) {
 		val c = hit(x, y, true) ?: return
-		val p = Ptr(c)
+		val p = Ptr(c, x)
 		pointers[id] = p
+		if (page == 0 && prefs.swipeTyping && isLetterKey(c)) {
+			p.trailValid = true
+			p.trail.add(c.key.label.lowercase())
+		}
+		p.pts.add(x)
+		p.pts.add(y)
 		feedback(c.key.kind)
 		if (c.key.kind == KeyKind.DEL) {
 			listener?.onAction(KeyKind.DEL)
@@ -384,7 +507,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val p = pointers[id] ?: return
 		if (p.longShown) {
 			if (p.alts.isNotEmpty()) {
-				val i = ((x - p.popupLeft) / p.popupCellW).toInt().coerceIn(0, p.alts.size - 1)
+				val col = ((x - p.popupLeft) / p.popupCellW).toInt().coerceIn(0, p.popupCols - 1)
+				val row = ((y - p.popupTop) / p.popupCellH).toInt().coerceIn(0, p.popupRows - 1)
+				val i = (row * p.popupCols + col).coerceAtMost(p.alts.size - 1)
 				if (i != p.sel) {
 					p.sel = i
 					invalidate()
@@ -392,14 +517,46 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			}
 			return
 		}
-		if (p.cell.key.kind == KeyKind.SETTINGS) return
+		if (p.cell.row < 0) return
+
+		// свайп по пробелу меняет язык
+		if (p.cell.key.kind == KeyKind.SPACE && prefs.langMode != "button") {
+			val dx = x - p.spaceX
+			if (abs(dx) > 56f * d) {
+				p.consumed = true
+				p.spaceX = x
+				listener?.onSwipeLang(if (dx > 0) 1 else -1)
+				feedback(KeyKind.SPACE)
+				invalidate()
+			}
+			return
+		}
+
 		val n = hit(x, y, false) ?: return
+		if (p.trailValid) {
+			p.pts.add(x)
+			p.pts.add(y)
+			if (p.pts.size > 800) {
+				p.pts.removeAt(0)
+				p.pts.removeAt(0)
+			}
+		}
 		if (n !== p.cell) {
 			cancelCallbacks(p)
 			p.cell = n
-			if (n.key.kind != KeyKind.DEL) scheduleLong(p)
+			if (p.trailValid) {
+				if (isLetterKey(n)) {
+					val l = n.key.label.lowercase()
+					if (p.trail.last() != l) p.trail.add(l)
+					if (p.trail.size >= 3) p.swiping = true
+				} else {
+					p.trailValid = false
+					p.swiping = false
+				}
+			}
+			if (!p.swiping && n.key.kind != KeyKind.DEL) scheduleLong(p)
 			invalidate()
-		}
+		} else if (p.swiping) invalidate()
 	}
 
 	private fun onUp(id: Int) {
@@ -407,11 +564,14 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		cancelCallbacks(p)
 		val k = p.cell.key
 		if (!p.consumed) {
-			if (p.longShown && p.alts.isNotEmpty()) {
-				listener?.onText(p.alts[p.sel])
+			if (p.swiping && p.trailValid) {
+				listener?.onSwipe(p.trail.toList())
+			} else if (p.longShown && p.alts.isNotEmpty()) {
+				if (p.sel >= 0) listener?.onText(p.alts[p.sel])
 			} else when (k.kind) {
 				KeyKind.CHAR -> listener?.onText(label(k))
 				KeyKind.DEL -> Unit
+				KeyKind.SUGGEST -> listener?.onSuggestion(k.label)
 				else -> listener?.onAction(k.kind)
 			}
 		}
@@ -445,7 +605,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	private fun scheduleLong(p: Ptr) {
 		val k = p.cell.key
-		val wants = k.alts.isNotEmpty() || k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS
+		val wants = (k.kind == KeyKind.CHAR && k.alts.isNotEmpty()) || k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS
 		if (!wants) return
 		val r = Runnable {
 			if (k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS) {
@@ -454,10 +614,22 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			} else {
 				val shifted = k.letter && shiftState != 0
 				p.alts = k.alts.map { if (shifted) layout.shifted(it) else it }
-				p.sel = 0
-				p.popupCellW = minOf(p.cell.rect.width() * 1.05f, width / maxOf(p.alts.size, 1).toFloat())
-				val total = p.popupCellW * p.alts.size
-				p.popupLeft = (p.cell.rect.centerX() - p.popupCellW / 2f).coerceIn(2f * d, width - total - 2f * d)
+				if (k.grid) {
+					p.popupCols = (p.alts.size + 1) / 2
+					p.popupRows = 2
+					p.popupCellW = (width - 4f * d) / p.popupCols
+					p.popupCellH = keyHeight() * 0.85f
+					p.sel = -1
+				} else {
+					p.popupCols = p.alts.size
+					p.popupRows = 1
+					p.popupCellW = minOf(p.cell.rect.width() * 1.05f, width / maxOf(p.alts.size, 1).toFloat())
+					p.popupCellH = keyHeight() * 1.1f
+					p.sel = 0
+				}
+				val total = p.popupCellW * p.popupCols
+				p.popupLeft = (p.cell.rect.centerX() - total / 2f).coerceIn(2f * d, width - total - 2f * d)
+				p.popupTop = maxOf(0f, p.cell.rect.top - p.popupCellH * p.popupRows - 2f * d)
 				p.longShown = true
 				feedback(KeyKind.CHAR)
 			}
@@ -472,15 +644,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private fun feedback(kind: KeyKind) {
 		val ms = prefs.vibration
 		if (ms > 0) vibrate(ms)
-		if (prefs.sound) {
-			val fx = when (kind) {
-				KeyKind.SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR
-				KeyKind.DEL -> AudioManager.FX_KEYPRESS_DELETE
-				KeyKind.ENTER -> AudioManager.FX_KEYPRESS_RETURN
-				else -> AudioManager.FX_KEYPRESS_STANDARD
-			}
-			audio.playSoundEffect(fx)
-		}
+		if (prefs.sound) sounds.play(kind, prefs.soundVolume)
 	}
 
 	private fun vibrate(ms: Int) {
@@ -505,5 +669,6 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	override fun onDetachedFromWindow() {
 		super.onDetachedFromWindow()
 		cancelAll()
+		sounds.release()
 	}
 }

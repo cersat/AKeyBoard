@@ -17,6 +17,14 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private var idx = 0
 	private var lastShiftTap = 0L
 	private var lastSpaceTap = 0L
+	private val dicts = HashMap<String, Dict>()
+
+	/** Варианты последнего свайп-слова: по нажатию на подсказку оно заменяется. */
+	private var swipeAlts: List<String>? = null
+	private var lastSwipeWord = ""
+
+	private val capsRegex = Regex("(?s)(.*[.!?…]\\s+|.*\\n|)")
+	private val wordRegex = Regex("\\p{L}+$")
 
 	override fun onCreate() {
 		super.onCreate()
@@ -24,9 +32,19 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		loadLayouts()
 	}
 
+	override fun onDestroy() {
+		dicts.values.forEach { it.save() }
+		super.onDestroy()
+	}
+
 	private fun loadLayouts() {
 		enabled = prefs.enabledLayouts.mapNotNull { Layouts.byId(it) }.ifEmpty { listOf(Layouts.all.first()) }
 		idx = enabled.indexOfFirst { it.id == prefs.currentLayout }.coerceAtLeast(0)
+	}
+
+	private fun dict(): Dict {
+		val lang = Dict.langOf(enabled[idx].id)
+		return dicts.getOrPut(lang) { Dict(this, lang) }
 	}
 
 	override fun onEvaluateFullscreenMode() = false
@@ -48,9 +66,26 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			cls == InputType.TYPE_CLASS_DATETIME
 		) 1 else 0
 		v.shiftState = 0
+		swipeAlts = null
 		updateEnterLabel(info)
-		updateAutoCaps()
 		applyState()
+		updateAutoCaps()
+		refreshSuggestions()
+	}
+
+	override fun onFinishInput() {
+		dicts.values.forEach { it.save() }
+		super.onFinishInput()
+	}
+
+	override fun onUpdateSelection(
+		oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+		candidatesStart: Int, candidatesEnd: Int,
+	) {
+		super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+		updateAutoCaps()
+		refreshSuggestions()
+		view?.invalidate()
 	}
 
 	private fun applyState() {
@@ -72,13 +107,62 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		}
 	}
 
+	/** Обычное текстовое поле: не пароль, не email и не адрес. */
+	private fun isPlainText(info: EditorInfo?): Boolean {
+		if (info == null) return false
+		if ((info.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false
+		return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
+			InputType.TYPE_TEXT_VARIATION_PASSWORD,
+			InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+			InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+			InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+			InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+			InputType.TYPE_TEXT_VARIATION_URI,
+			-> false
+			else -> true
+		}
+	}
+
+	/** Заглавная в начале поля, после «. », «! », «? » и новой строки. */
 	private fun updateAutoCaps() {
 		val v = view ?: return
-		val info = currentInputEditorInfo ?: return
-		if (!prefs.autoCaps || v.shiftState == 2) return
-		if ((info.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return
-		val caps = currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0
-		v.shiftState = if (caps != 0) 1 else 0
+		val info = currentInputEditorInfo
+		if (!prefs.autoCaps || v.shiftState == 2 || !isPlainText(info)) return
+		val ic = currentInputConnection ?: return
+		val before = ic.getTextBeforeCursor(12, 0)?.toString() ?: return
+		val want = capsRegex.matches(before)
+		val state = if (want) 1 else 0
+		if (v.shiftState != state) {
+			v.shiftState = state
+			v.invalidate()
+		}
+	}
+
+	private fun refreshSuggestions() {
+		val v = view ?: return
+		val info = currentInputEditorInfo
+		if (swipeAlts != null) return
+		if (!prefs.suggestions || !isPlainText(info) ||
+			(info!!.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
+		) {
+			v.setSuggestions(emptyList())
+			return
+		}
+		val ic = currentInputConnection
+		if (ic == null || !ic.getSelectedText(0).isNullOrEmpty()) {
+			v.setSuggestions(emptyList())
+			return
+		}
+		val before = ic.getTextBeforeCursor(30, 0)?.toString() ?: ""
+		val prefix = wordRegex.find(before)?.value ?: ""
+		v.setSuggestions(if (prefix.isEmpty()) emptyList() else dict().suggest(prefix))
+	}
+
+	private fun learnLastWord() {
+		if (!prefs.suggestions || !isPlainText(currentInputEditorInfo)) return
+		val before = currentInputConnection?.getTextBeforeCursor(30, 0)?.toString() ?: return
+		val w = wordRegex.find(before)?.value ?: return
+		if (w.length >= 2) dict().learn(w)
 	}
 
 	// ---------- события клавиатуры ----------
@@ -86,21 +170,83 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	override fun onText(text: String) {
 		val ic = currentInputConnection ?: return
 		val v = view ?: return
+		swipeAlts = null
+		if (text.isNotEmpty() && !text[0].isLetter()) learnLastWord()
 		ic.commitText(text, 1)
+		if (v.shiftState == 1) v.shiftState = 0
+		updateAutoCaps()
+		refreshSuggestions()
+		v.invalidate()
+	}
+
+	override fun onSuggestion(word: String) {
+		val ic = currentInputConnection ?: return
+		val v = view ?: return
+		val alts = swipeAlts
+		if (alts != null && word in alts) {
+			ic.deleteSurroundingText(lastSwipeWord.length + 1, 0)
+			ic.commitText("$word ", 1)
+			swipeAlts = null
+			lastSwipeWord = ""
+			dict().learn(word)
+		} else {
+			val before = ic.getTextBeforeCursor(30, 0)?.toString() ?: ""
+			val prefix = wordRegex.find(before)?.value ?: ""
+			if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
+			ic.commitText("$word ", 1)
+			dict().learn(word)
+		}
+		if (v.shiftState == 1) v.shiftState = 0
+		updateAutoCaps()
+		refreshSuggestions()
+		v.invalidate()
+	}
+
+	override fun onSwipe(trail: List<String>) {
+		val ic = currentInputConnection ?: return
+		val v = view ?: return
+		val words = dict().swipe(trail)
+		if (words.isEmpty()) return
+		fun cased(w: String) = when (v.shiftState) {
+			1 -> w.replaceFirstChar { it.uppercase() }
+			2 -> w.uppercase()
+			else -> w
+		}
+		val shown = words.map { cased(it) }
+		val prev = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+		if (prev.isNotEmpty() && !prev[0].isWhitespace() && prev[0] !in "([{«\"'") ic.commitText(" ", 1)
+		ic.commitText(shown[0] + " ", 1)
+		lastSwipeWord = shown[0]
+		swipeAlts = shown
+		v.setSuggestions(shown)
 		if (v.shiftState == 1) v.shiftState = 0
 		updateAutoCaps()
 		v.invalidate()
 	}
 
+	override fun onSwipeLang(dir: Int) {
+		val v = view ?: return
+		idx = ((idx + dir) % enabled.size + enabled.size) % enabled.size
+		prefs.currentLayout = enabled[idx].id
+		swipeAlts = null
+		v.page = 0
+		v.layout = enabled[idx]
+		v.rebuild()
+		refreshSuggestions()
+	}
+
 	override fun onAction(kind: KeyKind) {
 		val ic = currentInputConnection
 		val v = view ?: return
+		if (kind != KeyKind.SHIFT) swipeAlts = null
 		when (kind) {
 			KeyKind.DEL -> {
 				sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
 				updateAutoCaps()
+				refreshSuggestions()
 			}
 			KeyKind.ENTER -> {
+				learnLastWord()
 				val info = currentInputEditorInfo
 				val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
 				val noAction = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
@@ -110,8 +256,10 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				) ic?.performEditorAction(action)
 				else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
 				updateAutoCaps()
+				refreshSuggestions()
 			}
 			KeyKind.SPACE -> {
+				learnLastWord()
 				val now = SystemClock.uptimeMillis()
 				var done = false
 				if (prefs.doubleSpacePeriod && ic != null && now - lastSpaceTap < 400) {
@@ -126,6 +274,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				lastSpaceTap = if (done) 0 else now
 				if (v.shiftState == 1) v.shiftState = 0
 				updateAutoCaps()
+				refreshSuggestions()
 			}
 			KeyKind.SHIFT -> {
 				val now = SystemClock.uptimeMillis()
@@ -144,13 +293,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				v.page = if (v.page == 1) 2 else 1
 				v.rebuild()
 			}
-			KeyKind.LANG -> {
-				idx = (idx + 1) % enabled.size
-				prefs.currentLayout = enabled[idx].id
-				v.page = 0
-				v.layout = enabled[idx]
-				v.rebuild()
-			}
+			KeyKind.LANG -> onSwipeLang(1)
 			KeyKind.SETTINGS -> openSettings()
 			else -> Unit
 		}

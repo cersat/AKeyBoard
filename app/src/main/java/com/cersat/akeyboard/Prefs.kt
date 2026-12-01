@@ -59,4 +59,35 @@ class Prefs(context: Context) {
 	var hints: Boolean
 		get() = sp.getBoolean("hints", true)
 		set(v) = sp.edit().putBoolean("hints", v).apply()
+
+	/** Громкость звука нажатий, 5..100. */
+	var soundVolume: Int
+		get() = sp.getInt("soundvol", 60)
+		set(v) = sp.edit().putInt("soundvol", v).apply()
+
+	var showHardSign: Boolean
+		get() = sp.getBoolean("hardsign", true)
+		set(v) = sp.edit().putBoolean("hardsign", v).apply()
+
+	var suggestions: Boolean
+		get() = sp.getBoolean("suggest", true)
+		set(v) = sp.edit().putBoolean("suggest", v).apply()
+
+	var swipeTyping: Boolean
+		get() = sp.getBoolean("swipe", true)
+		set(v) = sp.edit().putBoolean("swipe", v).apply()
+
+	var longPressSymbols: Boolean
+		get() = sp.getBoolean("lpsymbols", true)
+		set(v) = sp.edit().putBoolean("lpsymbols", v).apply()
+
+	/** Как менять язык: "both", "button" или "swipe" (свайп по пробелу). */
+	var langMode: String
+		get() = sp.getString("langmode", "both")!!
+		set(v) = sp.edit().putString("langmode", v).apply()
+
+	/** Акцентный цвет для цветной темы. */
+	var accentColor: Int
+		get() = sp.getInt("accent", 0xFF6C9BFF.toInt())
+		set(v) = sp.edit().putInt("accent", v).apply()
 }

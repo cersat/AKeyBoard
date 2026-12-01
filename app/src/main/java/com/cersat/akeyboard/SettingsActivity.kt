@@ -9,12 +9,14 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -80,9 +82,32 @@ class SettingsActivity : Activity() {
 			root.addView(cb)
 		}
 
+		section("Смена языка")
+		val modes = listOf("both" to "Кнопка-глобус и свайп по пробелу", "button" to "Только кнопка-глобус", "swipe" to "Только свайп по пробелу")
+		val mg = RadioGroup(this)
+		for ((id, name) in modes) {
+			val rb = RadioButton(this).apply {
+				text = name
+				setTextColor(fg)
+				tag = id
+			}
+			mg.addView(rb)
+			if (prefs.langMode == id) rb.isChecked = true
+		}
+		mg.setOnCheckedChangeListener { g, checked ->
+			prefs.langMode = g.findViewById<RadioButton>(checked).tag as String
+		}
+		root.addView(mg)
+
 		section("Вид")
-		val themes = listOf("dark" to "Тёмная", "amoled" to "AMOLED (чёрная)", "light" to "Светлая")
+		val themes = listOf(
+			"dark" to "Тёмная",
+			"amoled" to "AMOLED (чёрная)",
+			"light" to "Светлая",
+			"color" to "Цветная (цвет ниже)",
+		)
 		val group = RadioGroup(this)
+		val radios = HashMap<String, RadioButton>()
 		for ((id, name) in themes) {
 			val rb = RadioButton(this).apply {
 				text = name
@@ -90,25 +115,75 @@ class SettingsActivity : Activity() {
 				tag = id
 			}
 			group.addView(rb)
+			radios[id] = rb
 			if (prefs.theme == id) rb.isChecked = true
 		}
 		group.setOnCheckedChangeListener { g, checked ->
 			prefs.theme = g.findViewById<RadioButton>(checked).tag as String
 		}
 		root.addView(group)
+
+		note("Цвет для цветной темы:")
+		val palette = intArrayOf(
+			0xFF6C9BFF.toInt(), 0xFF2EC4B6.toInt(), 0xFF4CAF50.toInt(), 0xFFFFB300.toInt(), 0xFFFF7043.toInt(),
+			0xFFE53935.toInt(), 0xFFEC407A.toInt(), 0xFFAB47BC.toInt(), 0xFF7E57C2.toInt(), 0xFF8D6E63.toInt(),
+		)
+		val hex = EditText(this).apply {
+			hint = "#RRGGBB"
+			setHintTextColor(dim)
+			setTextColor(fg)
+			inputType = InputType.TYPE_CLASS_TEXT
+			setText(String.format("#%06X", prefs.accentColor and 0xFFFFFF))
+		}
+		val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+		for (c in palette) {
+			val chip = View(this).apply {
+				background = GradientDrawable().apply {
+					cornerRadius = dp(8).toFloat()
+					setColor(c)
+				}
+				setOnClickListener {
+					prefs.accentColor = c
+					prefs.theme = "color"
+					radios["color"]?.isChecked = true
+					hex.setText(String.format("#%06X", c and 0xFFFFFF))
+				}
+			}
+			val lp = LinearLayout.LayoutParams(dp(34), dp(34))
+			lp.rightMargin = dp(8)
+			chips.addView(chip, lp)
+		}
+		root.addView(HorizontalScrollView(this).apply { addView(chips) })
+		root.addView(hex)
+		button("Применить свой цвет") {
+			try {
+				val c = Color.parseColor(hex.text.toString().trim())
+				prefs.accentColor = c or 0xFF000000.toInt()
+				prefs.theme = "color"
+				radios["color"]?.isChecked = true
+			} catch (e: IllegalArgumentException) {
+				hex.error = "Нужен формат #RRGGBB"
+			}
+		}
+
 		seek("Высота клавиш", 60, 140, prefs.height, "%") { prefs.height = it }
-		toggle("Ряд цифр сверху", prefs.numberRow) { prefs.numberRow = it }
+		toggle("Панель цифр (ряд цифр сверху)", prefs.numberRow) { prefs.numberRow = it }
 		toggle("Подсказки на клавишах (доп. символы)", prefs.hints) { prefs.hints = it }
 		toggle("Увеличенный символ при нажатии", prefs.preview) { prefs.preview = it }
 
 		section("Ввод")
 		toggle("Заглавная буква в начале предложения", prefs.autoCaps) { prefs.autoCaps = it }
 		toggle("Двойной пробел ставит точку", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it }
+		toggle("Подсказки слов (автодополнение)", prefs.suggestions) { prefs.suggestions = it }
+		toggle("Свайп по буквам для набора слова", prefs.swipeTyping) { prefs.swipeTyping = it }
+		toggle("Показывать клавишу твёрдого знака (ъ)", prefs.showHardSign) { prefs.showHardSign = it }
+		toggle("Выбор символов при зажатии клавиш", prefs.longPressSymbols) { prefs.longPressSymbols = it }
 		seek("Задержка долгого нажатия", 150, 800, prefs.longPressDelay, " мс") { prefs.longPressDelay = it }
 
 		section("Отклик")
 		seek("Вибрация (0 = выкл.)", 0, 40, prefs.vibration, " мс") { prefs.vibration = it }
 		toggle("Звук нажатий", prefs.sound) { prefs.sound = it }
+		seek("Громкость звука", 5, 100, prefs.soundVolume, "%") { prefs.soundVolume = it }
 
 		section("Проверка")
 		note("Настройки применяются, когда клавиатура открывается заново.")

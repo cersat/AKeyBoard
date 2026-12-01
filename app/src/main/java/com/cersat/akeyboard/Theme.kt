@@ -1,5 +1,7 @@
 package com.cersat.akeyboard
 
+import android.graphics.Color
+
 class Theme(
 	val bg: Int,
 	val key: Int,
@@ -42,9 +44,33 @@ class Theme(
 			popup = 0xFFFFFFFF.toInt(),
 		)
 
-		fun of(id: String): Theme = when (id) {
+		private fun mix(a: Int, b: Int, t: Float): Int {
+			val r = (Color.red(a) * (1 - t) + Color.red(b) * t).toInt()
+			val g = (Color.green(a) * (1 - t) + Color.green(b) * t).toInt()
+			val bl = (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt()
+			return Color.rgb(r, g, bl)
+		}
+
+		/** Цветная тема: фон и клавиши подкрашены акцентным цветом. */
+		fun colored(accent: Int): Theme {
+			val base = 0xFF101014.toInt()
+			val white = 0xFFFFFFFF.toInt()
+			return Theme(
+				bg = mix(base, accent, 0.22f),
+				key = mix(base, accent, 0.40f),
+				fn = mix(base, accent, 0.30f),
+				pressed = mix(base, accent, 0.65f),
+				text = 0xFFFFFFFF.toInt(),
+				dim = mix(white, accent, 0.45f),
+				accent = mix(accent, white, 0.12f),
+				popup = mix(base, accent, 0.50f),
+			)
+		}
+
+		fun of(id: String, accent: Int): Theme = when (id) {
 			"amoled" -> AMOLED
 			"light" -> LIGHT
+			"color" -> colored(accent)
 			else -> DARK
 		}
 	}
