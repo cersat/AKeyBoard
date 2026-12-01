@@ -323,7 +323,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val w = c.rect.width() * 1.25f
 		val h = keyHeight() * 1.15f
 		var left = c.rect.centerX() - w / 2f
-		left = left.coerceIn(2f * d, width - w - 2f * d)
+		left = maxOf(2f * d, minOf(left, width - w - 2f * d))
 		val top = maxOf(0f, c.rect.top - h - 2f * d)
 		tmp.set(left, top, left + w, top + h)
 		paint.color = theme.popup
@@ -617,7 +617,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				if (k.grid) {
 					p.popupCols = (p.alts.size + 1) / 2
 					p.popupRows = 2
-					p.popupCellW = (width - 4f * d) / p.popupCols
+					p.popupCellW = (width - 8f * d) / p.popupCols
 					p.popupCellH = keyHeight() * 0.85f
 					p.sel = -1
 				} else {
@@ -628,7 +628,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 					p.sel = 0
 				}
 				val total = p.popupCellW * p.popupCols
-				p.popupLeft = (p.cell.rect.centerX() - total / 2f).coerceIn(2f * d, width - total - 2f * d)
+				p.popupLeft = maxOf(2f * d, minOf(p.cell.rect.centerX() - total / 2f, width - total - 2f * d))
 				p.popupTop = maxOf(0f, p.cell.rect.top - p.popupCellH * p.popupRows - 2f * d)
 				p.longShown = true
 				feedback(KeyKind.CHAR)
