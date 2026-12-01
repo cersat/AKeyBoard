@@ -62,42 +62,22 @@ class SettingsActivity : Activity() {
 			(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
 		}
 
-		section("Раскладки")
-		note("Переключение по глобусу на клавиатуре. Долгое нажатие на глобус открывает системный выбор клавиатуры.")
-		val enabled = prefs.enabledLayouts.toMutableSet()
-		for (l in Layouts.all) {
-			val cb = CheckBox(this).apply {
-				text = "${l.name}  (${l.id})"
-				setTextColor(fg)
-				isChecked = l.id in enabled
-			}
-			cb.setOnCheckedChangeListener { b: CompoundButton, on: Boolean ->
-				if (on) enabled.add(l.id) else enabled.remove(l.id)
-				if (enabled.isEmpty()) {
-					enabled.add(l.id)
-					b.isChecked = true
-				}
-				prefs.enabledLayouts = Layouts.all.map { it.id }.filter { it in enabled }
-			}
-			root.addView(cb)
+		section("Раскладки и язык")
+		button("Выбрать раскладки") { startActivity(Intent(this, LayoutsActivity::class.java)) }
+		lateinit var swButton: Switch
+		lateinit var swSwipe: Switch
+		swButton = toggle("Менять раскладку кнопкой-глобусом", prefs.langButton) { on ->
+			prefs.langButton = on
+			if (!on && !prefs.langSwipe) swSwipe.isChecked = true
 		}
+		swSwipe = toggle("Менять раскладку свайпом по пробелу (за один свайп на одну раскладку)", prefs.langSwipe) { on ->
+			prefs.langSwipe = on
+			if (!on && !prefs.langButton) swButton.isChecked = true
+		}
+		note("Включена хотя бы одна из двух возможностей. Можно обе сразу. Долгое нажатие на глобус открывает системный выбор клавиатуры.")
 
-		section("Смена языка")
-		val modes = listOf("both" to "Кнопка-глобус и свайп по пробелу", "button" to "Только кнопка-глобус", "swipe" to "Только свайп по пробелу")
-		val mg = RadioGroup(this)
-		for ((id, name) in modes) {
-			val rb = RadioButton(this).apply {
-				text = name
-				setTextColor(fg)
-				tag = id
-			}
-			mg.addView(rb)
-			if (prefs.langMode == id) rb.isChecked = true
-		}
-		mg.setOnCheckedChangeListener { g, checked ->
-			prefs.langMode = g.findViewById<RadioButton>(checked).tag as String
-		}
-		root.addView(mg)
+		section("Обновления")
+		updateSection()
 
 		section("Вид")
 		val themes = listOf(
@@ -250,7 +230,7 @@ class SettingsActivity : Activity() {
 		root.addView(b, lp)
 	}
 
-	private fun toggle(s: String, value: Boolean, onChange: (Boolean) -> Unit) {
+	private fun toggle(s: String, value: Boolean, onChange: (Boolean) -> Unit): Switch {
 		val sw = Switch(this).apply {
 			text = s
 			setTextColor(fg)
@@ -259,6 +239,7 @@ class SettingsActivity : Activity() {
 			setOnCheckedChangeListener { _, on -> onChange(on) }
 		}
 		root.addView(sw)
+		return sw
 	}
 
 	private fun seek(s: String, min: Int, max: Int, value: Int, unit: String, onChange: (Int) -> Unit) {
@@ -282,5 +263,83 @@ class SettingsActivity : Activity() {
 		}
 		root.addView(label)
 		root.addView(bar)
+	}
+
+	// ---------- обновления ----------
+
+	private lateinit var updateStatus: TextView
+	private var updateButton: Button? = null
+	private var found: Updater.Info? = null
+
+	private fun updateSection() {
+		val cur = Updater.currentVersion(this)
+		updateStatus = TextView(this).apply {
+			setTextColor(dim)
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+			text = "Текущая версия: $cur"
+			setPadding(0, 0, 0, dp(4))
+		}
+		root.addView(updateStatus)
+		toggle("Проверять обновления при открытии настроек", prefs.autoUpdate) { prefs.autoUpdate = it }
+		button("Проверить обновления") { checkUpdates(true) }
+		val b = Button(this).apply {
+			isAllCaps = false
+			setTextColor(Color.WHITE)
+			visibility = View.GONE
+			background = GradientDrawable().apply {
+				cornerRadius = dp(10).toFloat()
+				setColor(0xFF2E7D32.toInt())
+			}
+			setOnClickListener { startUpdate() }
+		}
+		val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+		lp.topMargin = dp(8)
+		root.addView(b, lp)
+		updateButton = b
+		if (prefs.autoUpdate && System.currentTimeMillis() - prefs.lastUpdateCheck > 6 * 3600 * 1000L) {
+			checkUpdates(false)
+		}
+	}
+
+	private fun checkUpdates(manual: Boolean) {
+		if (manual) updateStatus.text = "Проверяю..."
+		Thread {
+			val r = Updater.check()
+			runOnUiThread {
+				if (r.error != null) {
+					if (manual) updateStatus.text = "Не удалось проверить: ${r.error}"
+					return@runOnUiThread
+				}
+				prefs.lastUpdateCheck = System.currentTimeMillis()
+				val cur = Updater.currentVersion(this)
+				val info = r.info
+				if (info != null && Updater.isNewer(info.version, cur)) {
+					found = info
+					updateStatus.text = "Доступна версия ${info.version} (у тебя $cur)"
+					updateButton?.apply {
+						text = "Скачать и установить ${info.version}"
+						visibility = View.VISIBLE
+					}
+				} else if (manual) {
+					updateStatus.text = "Установлена последняя версия: $cur"
+				}
+			}
+		}.start()
+	}
+
+	private fun startUpdate() {
+		val info = found ?: return
+		if (!Updater.canInstall(this)) {
+			updateStatus.text = "Разреши установку из этого приложения и нажми кнопку ещё раз"
+			Updater.openInstallPermission(this)
+			return
+		}
+		updateStatus.text = "Скачиваю..."
+		Updater.download(this, info) { msg, done ->
+			runOnUiThread {
+				updateStatus.text = msg
+				if (done) updateButton?.visibility = View.GONE
+			}
+		}
 	}
 }

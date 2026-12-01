@@ -81,10 +81,23 @@ class Prefs(context: Context) {
 		get() = sp.getBoolean("lpsymbols", true)
 		set(v) = sp.edit().putBoolean("lpsymbols", v).apply()
 
-	/** Как менять язык: "both", "button" или "swipe" (свайп по пробелу). */
-	var langMode: String
-		get() = sp.getString("langmode", "both")!!
-		set(v) = sp.edit().putString("langmode", v).apply()
+	/** Кнопка-глобус на клавиатуре. */
+	var langButton: Boolean
+		get() = sp.getBoolean("langbutton", true)
+		set(v) = sp.edit().putBoolean("langbutton", v).apply()
+
+	/** Свайп по пробелу меняет раскладку. */
+	var langSwipe: Boolean
+		get() = sp.getBoolean("langswipe", true)
+		set(v) = sp.edit().putBoolean("langswipe", v).apply()
+
+	var autoUpdate: Boolean
+		get() = sp.getBoolean("autoupdate", true)
+		set(v) = sp.edit().putBoolean("autoupdate", v).apply()
+
+	var lastUpdateCheck: Long
+		get() = sp.getLong("lastupdate", 0L)
+		set(v) = sp.edit().putLong("lastupdate", v).apply()
 
 	/** Акцентный цвет для цветной темы. */
 	var accentColor: Int

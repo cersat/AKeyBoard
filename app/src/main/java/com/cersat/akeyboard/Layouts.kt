@@ -186,6 +186,26 @@ object Layouts {
 			"hu", "Magyar", "q w e r t z u i o p ő ú", "a s d f g h j k l é á ű", "í y x c v b n m ö ü ó",
 		),
 		def(
+			"hr", "Hrvatski", "q w e r t z u i o p š đ", "a s d f g h j k l č ć ž", "y x c v b n m",
+			"c:čć d:đ s:š z:ž",
+		),
+		def(
+			"sk", "Slovenčina", "q w e r t z u i o p ú ä", "a s d f g h j k l ô ň", "y x c v b n m",
+			"a:áä c:č d:ď e:é i:í l:ĺľ n:ň o:óô r:ŕ s:š t:ť u:ú y:ý z:ž",
+		),
+		def(
+			"sl", "Slovenščina", "q w e r t z u i o p š đ", "a s d f g h j k l č ć ž", "y x c v b n m",
+			"c:čć s:š z:ž d:đ",
+		),
+		def(
+			"lt", "Lietuvių", "q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m",
+			"a:ą c:č e:ęė i:į s:š u:ųū z:ž",
+		),
+		def(
+			"lv", "Latviešu", "q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m",
+			"a:ā c:č e:ē g:ģ i:ī k:ķ l:ļ n:ņ s:š u:ū z:ž",
+		),
+		def(
 			"en-dvorak", "English (Dvorak)", "' , . p y f g c r l", "a o e u i d h t n s", "; q j k x b m w v z",
 			"a:àáâãäåæā e:éèêëēę i:ìíîïī o:òóôõöøœō u:ùúûüū",
 		),
@@ -219,8 +239,8 @@ object KeyboardBuilder {
 
 	/** Панель знаков (зажатие точки или запятой): два ряда по 10. */
 	private val SIGN_PANEL = listOf(
-		",", "?", "!", ":", ";", "'", "\"", "-", "(", ")",
-		"/", "@", "#", "&", "%", "*", "+", "=", "_", "\u2026",
+		"_", "?", "!", ":", ";", "'", "\"", "-", "(", ")",
+		"/", "@", "#", "&", "%", "*", "+", "=", ",", "\u2026",
 	)
 
 	/** Символы по позициям букв: зажатие любой буквенной клавиши даёт минимум один символ. */
@@ -229,16 +249,16 @@ object KeyboardBuilder {
 	private val ROW3_SYMS = keysOf("< > / \\ | ? ! ~ ` ^ , .")
 
 	private val DIGIT_ALTS = mapOf(
-		"1" to listOf("¹", "½", "⅓", "¼"),
-		"2" to listOf("²", "⅔"),
-		"3" to listOf("³", "¾"),
-		"4" to listOf("⁴"),
-		"5" to listOf("⁵"),
-		"6" to listOf("⁶"),
-		"7" to listOf("⁷"),
-		"8" to listOf("⁸", "∞"),
-		"9" to listOf("⁹"),
-		"0" to listOf("⁰", "°", "∅"),
+		"1" to listOf("¹", "½", "⅓", "¼", "₁"),
+		"2" to listOf("²", "⅔", "₂"),
+		"3" to listOf("³", "¾", "₃"),
+		"4" to listOf("⁴", "₄"),
+		"5" to listOf("⁵", "₅"),
+		"6" to listOf("⁶", "₆"),
+		"7" to listOf("⁷", "₇"),
+		"8" to listOf("⁸", "∞", "₈"),
+		"9" to listOf("⁹", "₉"),
+		"0" to listOf("⁰", "°", "∅", "₀"),
 	)
 
 	private val SYMBOL_ALTS = mapOf(

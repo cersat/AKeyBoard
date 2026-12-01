@@ -54,6 +54,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		var swiping = false
 		val pts = ArrayList<Float>()
 		var spaceX = startX
+		var langDone = false
 	}
 
 	var listener: Listener? = null
@@ -115,7 +116,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val o = BuildOptions(
 			numberRow = prefs.numberRow,
 			showHardSign = prefs.showHardSign,
-			langButton = prefs.langMode != "swipe",
+			langButton = prefs.langButton,
 			longSymbols = prefs.longPressSymbols,
 		)
 		rows = KeyboardBuilder.build(layout, page, o)
@@ -520,11 +521,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		if (p.cell.row < 0) return
 
 		// свайп по пробелу меняет язык
-		if (p.cell.key.kind == KeyKind.SPACE && prefs.langMode != "button") {
+		if (p.cell.key.kind == KeyKind.SPACE && prefs.langSwipe) {
 			val dx = x - p.spaceX
-			if (abs(dx) > 56f * d) {
+			if (!p.langDone && abs(dx) > 56f * d) {
 				p.consumed = true
-				p.spaceX = x
+				p.langDone = true
 				listener?.onSwipeLang(if (dx > 0) 1 else -1)
 				feedback(KeyKind.SPACE)
 				invalidate()
