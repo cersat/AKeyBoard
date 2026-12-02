@@ -160,6 +160,10 @@ class SettingsActivity : Activity() {
 		toggle("Заглавная буква в начале предложения", prefs.autoCaps) { prefs.autoCaps = it }
 		toggle("Двойной пробел ставит точку", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it }
 		toggle("Ставить пробел после запятой", prefs.spaceAfterComma) { prefs.spaceAfterComma = it }
+		toggle("Курсор: зажать пробел и вести пальцем", prefs.cursorSwipe) { prefs.cursorSwipe = it }
+		toggle("История буфера обмена (кнопка на верхней панели)", prefs.clipHistory) { prefs.clipHistory = it }
+		toggle("Текстовые сокращения (разворот по пробелу)", prefs.snippetsOn) { prefs.snippetsOn = it }
+		button("Сокращения") { startActivity(Intent(this, SnippetsActivity::class.java)) }
 		toggle("Подсказки слов (автодополнение)", prefs.suggestions) { prefs.suggestions = it }
 		toggle("Свайп по буквам для набора слова", prefs.swipeTyping) { prefs.swipeTyping = it }
 		toggle("Показывать клавишу твёрдого знака (ъ)", prefs.showHardSign) { prefs.showHardSign = it }

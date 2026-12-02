@@ -1,5 +1,6 @@
 package com.cersat.akeyboard
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
@@ -18,6 +19,10 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private var lastShiftTap = 0L
 	private var lastSpaceTap = 0L
 	private val dicts = HashMap<String, Dict>()
+	private lateinit var clips: ClipStore
+	private lateinit var snippets: SnippetStore
+	private var shownClips: List<ClipStore.Clip> = emptyList()
+	private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
 
 	/** Варианты последнего свайп-слова: по нажатию на подсказку оно заменяется. */
 	private var swipeAlts: List<String>? = null
@@ -29,10 +34,14 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	override fun onCreate() {
 		super.onCreate()
 		prefs = Prefs(this)
+		clips = ClipStore(this)
+		snippets = SnippetStore(this)
 		loadLayouts()
+		(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).addPrimaryClipChangedListener(clipListener)
 	}
 
 	override fun onDestroy() {
+		(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(clipListener)
 		dicts.values.forEach { it.save() }
 		super.onDestroy()
 	}
@@ -67,6 +76,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		) 1 else 0
 		v.shiftState = 0
 		swipeAlts = null
+		v.hidePanel()
 		updateEnterLabel(info)
 		applyState()
 		updateAutoCaps()
@@ -259,6 +269,12 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				refreshSuggestions()
 			}
 			KeyKind.SPACE -> {
+				if (expandSnippet()) {
+					updateAutoCaps()
+					refreshSuggestions()
+					v.invalidate()
+					return
+				}
 				learnLastWord()
 				val now = SystemClock.uptimeMillis()
 				var done = false
@@ -296,6 +312,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			KeyKind.LANG -> onSwipeLang(1)
 			KeyKind.SETTINGS -> openSettings()
 			KeyKind.CLOSE -> requestHideSelf(0)
+			KeyKind.CLIP -> toggleClipPanel()
 			else -> Unit
 		}
 		v.invalidate()
@@ -307,6 +324,95 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			KeyKind.SETTINGS -> openSettings()
 			else -> Unit
 		}
+	}
+
+	// ---------- сокращения ----------
+
+	private val triggerRegex = Regex("[\\p{L}\\p{N}_]+$")
+
+	/** Если слово перед курсором - сокращение, заменяет его текстом. */
+	private fun expandSnippet(): Boolean {
+		if (!prefs.snippetsOn || !isPlainText(currentInputEditorInfo)) return false
+		val ic = currentInputConnection ?: return false
+		val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: return false
+		val word = triggerRegex.find(before)?.value ?: return false
+		val sn = snippets.find(word) ?: return false
+		ic.deleteSurroundingText(word.length, 0)
+		ic.commitText(sn.text + " ", 1)
+		swipeAlts = null
+		return true
+	}
+
+	// ---------- буфер обмена ----------
+
+	private fun captureClip() {
+		if (!prefs.clipHistory) return
+		try {
+			val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+			val sensitive = cm.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
+			if (sensitive) return
+			val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+			if (!t.isNullOrBlank() && t.length <= 5000) clips.add(t)
+		} catch (e: Exception) {
+			// доступ к буферу может быть закрыт системой
+		}
+	}
+
+	private fun clipItems(): List<PanelItem> = shownClips.map { PanelItem(it.text, it.pinned) }
+
+	private fun toggleClipPanel() {
+		val v = view ?: return
+		if (v.panelOpen) {
+			v.hidePanel()
+			return
+		}
+		captureClip()
+		shownClips = clips.list()
+		v.showPanel("Буфер обмена (точка слева закрепляет)", clipItems())
+	}
+
+	private fun refreshClipPanel() {
+		shownClips = clips.list()
+		view?.setPanelItems(clipItems())
+	}
+
+	override fun onPanelPick(index: Int) {
+		val c = shownClips.getOrNull(index) ?: return
+		currentInputConnection?.commitText(c.text, 1)
+		swipeAlts = null
+		view?.hidePanel()
+		updateAutoCaps()
+		refreshSuggestions()
+	}
+
+	override fun onPanelPin(index: Int) {
+		val c = shownClips.getOrNull(index) ?: return
+		clips.togglePin(c)
+		refreshClipPanel()
+	}
+
+	override fun onPanelDelete(index: Int) {
+		val c = shownClips.getOrNull(index) ?: return
+		clips.remove(c)
+		refreshClipPanel()
+	}
+
+	override fun onPanelClear() {
+		clips.clearUnpinned()
+		refreshClipPanel()
+	}
+
+	override fun onPanelClose() {
+		view?.hidePanel()
+	}
+
+	// ---------- курсор ----------
+
+	override fun onCursor(dx: Int, dy: Int) {
+		if (dx > 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+		if (dx < 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+		if (dy > 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
+		if (dy < 0) sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
 	}
 
 	private fun openSettings() {

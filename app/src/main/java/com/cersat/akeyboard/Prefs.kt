@@ -105,6 +105,20 @@ class Prefs(context: Context) {
 		get() = sp.getBoolean("langswipe", true)
 		set(v) = sp.edit().putBoolean("langswipe", v).apply()
 
+	/** Запоминать историю буфера обмена. */
+	var clipHistory: Boolean
+		get() = sp.getBoolean("cliphistory", true)
+		set(v) = sp.edit().putBoolean("cliphistory", v).apply()
+
+	var snippetsOn: Boolean
+		get() = sp.getBoolean("snippets", true)
+		set(v) = sp.edit().putBoolean("snippets", v).apply()
+
+	/** Курсор: зажать пробел и вести пальцем. */
+	var cursorSwipe: Boolean
+		get() = sp.getBoolean("cursorswipe", true)
+		set(v) = sp.edit().putBoolean("cursorswipe", v).apply()
+
 	var autoUpdate: Boolean
 		get() = sp.getBoolean("autoupdate", true)
 		set(v) = sp.edit().putBoolean("autoupdate", v).apply()

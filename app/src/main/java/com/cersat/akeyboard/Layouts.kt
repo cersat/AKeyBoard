@@ -1,6 +1,6 @@
 package com.cersat.akeyboard
 
-enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST, CLOSE }
+enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST, CLOSE, CLIP }
 
 /** Ряд клавиш; hf — высота ряда относительно обычной. */
 class Row(val keys: List<Key>, val hf: Float = 1f)

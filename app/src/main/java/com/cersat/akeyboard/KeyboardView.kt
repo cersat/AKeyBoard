@@ -18,6 +18,9 @@ import android.view.View
 import android.view.WindowInsets
 import kotlin.math.abs
 
+/** Строка панели (буфер обмена). */
+class PanelItem(val text: String, val pinned: Boolean)
+
 class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	interface Listener {
@@ -31,6 +34,15 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 		/** Свайп по пробелу: dir = 1 вперёд, -1 назад. */
 		fun onSwipeLang(dir: Int)
+
+		/** Сдвиг курсора: dx и dy в шагах (-1, 0 или 1). */
+		fun onCursor(dx: Int, dy: Int)
+
+		fun onPanelPick(index: Int)
+		fun onPanelPin(index: Int)
+		fun onPanelDelete(index: Int)
+		fun onPanelClear()
+		fun onPanelClose()
 	}
 
 	private class Cell(val key: Key, val rect: RectF, val row: Int)
@@ -54,6 +66,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		var swiping = false
 		val pts = ArrayList<Float>()
 		var spaceX = startX
+		var cursorMode = false
+		var curX = 0f
+		var curY = 0f
+		var lastX = startX
+		var lastY = 0f
 		var langDone = false
 	}
 
@@ -97,6 +114,48 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private val sounds = KeySounds(context)
 	private var face: Typeface = Typeface.DEFAULT
 	private var geoFace: Typeface? = null
+
+	// ---------- панель (буфер обмена) ----------
+
+	private var panelItems: List<PanelItem>? = null
+	private var panelTitle = ""
+	private var panelScroll = 0f
+	private var panelBar = false
+	private var pActive = false
+	private var pDownY = 0f
+	private var pLastY = 0f
+	private var pScrolled = false
+	private val headerH = 40f * d
+	private val rowH = 44f * d
+	private val abcRect = RectF()
+	private val clearRect = RectF()
+
+	val panelOpen: Boolean get() = panelItems != null
+
+	fun showPanel(title: String, items: List<PanelItem>) {
+		panelTitle = title
+		panelItems = items
+		panelScroll = 0f
+		invalidate()
+	}
+
+	fun setPanelItems(items: List<PanelItem>) {
+		panelItems = items
+		panelScroll = panelScroll.coerceIn(0f, maxScroll())
+		invalidate()
+	}
+
+	fun hidePanel() {
+		panelItems = null
+		invalidate()
+	}
+
+	private fun panelBottom() = height - navInset - padBottom
+	private fun listTop() = barH + headerH
+	private fun maxScroll(): Float {
+		val n = panelItems?.size ?: 0
+		return maxOf(0f, n * rowH - (panelBottom() - listTop()))
+	}
 
 	init {
 		rebuild()
@@ -195,7 +254,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val w = width.toFloat()
 		if (w <= 0f) return
 		var x = w - padSide
-		for (kind in listOf(KeyKind.CLOSE, KeyKind.SETTINGS)) {
+		for (kind in listOf(KeyKind.CLOSE, KeyKind.SETTINGS, KeyKind.CLIP)) {
 			barCells.add(Cell(Key(kind), RectF(x - toggleW, 0f, x, barH), -1))
 			x -= toggleW
 		}
@@ -216,6 +275,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		textPaint.typeface = face
 		textPaint.isFakeBoldText = false
 		drawBar(canvas)
+		if (panelItems != null) {
+			drawPanel(canvas)
+			return
+		}
 
 		val down = pointers.values.map { it.cell }
 		for (c in cells) {
@@ -260,17 +323,18 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 						paint.color = theme.pressed
 						canvas.drawRoundRect(tmp, radius, radius, paint)
 					}
-					textPaint.color = if (i == 2) theme.text else theme.dim
+					textPaint.color = if (i == 3) theme.text else theme.dim
 					textPaint.textSize = sp(16f)
 					textPaint.typeface = face
 					canvas.drawText(fit(k.label, c.rect.width() - 8f * d), c.rect.centerX(), barH / 2f + textPaint.textSize * 0.35f, textPaint)
 					textPaint.typeface = face
-					if (i > 2) {
+					if (i > 3) {
 						stroke.color = theme.dim
 						stroke.strokeWidth = 1f * d
 						canvas.drawLine(c.rect.left, barH * 0.28f, c.rect.left, barH * 0.72f, stroke)
 					}
 				}
+				KeyKind.CLIP -> drawClip(canvas, c.rect.centerX(), c.rect.centerY(), 7f * d, if (panelOpen) theme.accent else if (isPressed) theme.text else theme.dim)
 				KeyKind.CLOSE -> drawClose(canvas, c.rect.centerX(), c.rect.centerY(), 7f * d, if (isPressed) theme.text else theme.dim)
 				KeyKind.SETTINGS -> drawGear(canvas, c.rect.centerX(), c.rect.centerY(), 8f * d, if (isPressed) theme.text else theme.dim)
 				else -> Unit
@@ -450,6 +514,151 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		canvas.drawOval(tmp, stroke)
 	}
 
+	private fun drawPanel(canvas: Canvas) {
+		val items = panelItems ?: return
+		val top = barH
+		val bottom = panelBottom()
+		textPaint.color = theme.dim
+		textPaint.textSize = sp(13f)
+		textPaint.textAlign = Paint.Align.LEFT
+		canvas.drawText(panelTitle, padSide + 8f * d, top + headerH / 2f + textPaint.textSize / 3f, textPaint)
+		textPaint.textAlign = Paint.Align.CENTER
+		abcRect.set(width - padSide - 64f * d, top + 4f * d, width - padSide, top + headerH - 4f * d)
+		clearRect.set(abcRect.left - 100f * d, top + 4f * d, abcRect.left - 6f * d, top + headerH - 4f * d)
+		for ((r, name) in listOf(abcRect to "ABC", clearRect to "Очистить")) {
+			paint.color = theme.fn
+			canvas.drawRoundRect(r, radius, radius, paint)
+			textPaint.color = theme.text
+			textPaint.textSize = sp(13f)
+			canvas.drawText(name, r.centerX(), r.centerY() + textPaint.textSize * 0.35f, textPaint)
+		}
+		canvas.save()
+		canvas.clipRect(0f, listTop(), width.toFloat(), bottom)
+		if (items.isEmpty()) {
+			textPaint.color = theme.dim
+			textPaint.textSize = sp(14f)
+			canvas.drawText("Пока пусто", width / 2f, listTop() + 40f * d, textPaint)
+		}
+		for ((i, item) in items.withIndex()) {
+			val y = listTop() + i * rowH - panelScroll
+			if (y + rowH < listTop() || y > bottom) continue
+			tmp.set(padSide, y + gap, width - padSide, y + rowH - gap)
+			paint.color = theme.key
+			canvas.drawRoundRect(tmp, radius, radius, paint)
+			val cy = tmp.centerY()
+			val px = padSide + 22f * d
+			if (item.pinned) {
+				paint.color = theme.accent
+				canvas.drawCircle(px, cy, 6f * d, paint)
+			} else {
+				prep(theme.dim, 1.6f * d)
+				canvas.drawCircle(px, cy, 6f * d, stroke)
+			}
+			textPaint.color = theme.text
+			textPaint.textSize = sp(15f)
+			textPaint.textAlign = Paint.Align.LEFT
+			val line = item.text.replace('\n', ' ')
+			canvas.drawText(fit(line, width - 2 * padSide - 88f * d), padSide + 44f * d, cy + textPaint.textSize * 0.35f, textPaint)
+			textPaint.textAlign = Paint.Align.CENTER
+			prep(theme.dim, 2f * d)
+			val xx = width - padSide - 22f * d
+			val s = 5f * d
+			canvas.drawLine(xx - s, cy - s, xx + s, cy + s, stroke)
+			canvas.drawLine(xx - s, cy + s, xx + s, cy - s, stroke)
+		}
+		canvas.restore()
+	}
+
+	private fun panelTouch(e: MotionEvent): Boolean {
+		when (e.actionMasked) {
+			MotionEvent.ACTION_DOWN -> {
+				pActive = true
+				pDownY = e.y
+				pLastY = e.y
+				pScrolled = false
+			}
+			MotionEvent.ACTION_MOVE -> if (pActive) {
+				if (abs(e.y - pDownY) > 8f * d) pScrolled = true
+				if (pScrolled) {
+					panelScroll = (panelScroll - (e.y - pLastY)).coerceIn(0f, maxScroll())
+					invalidate()
+				}
+				pLastY = e.y
+			}
+			MotionEvent.ACTION_UP -> {
+				if (pActive && !pScrolled) panelTap(e.x, e.y)
+				pActive = false
+			}
+			MotionEvent.ACTION_CANCEL -> pActive = false
+		}
+		return true
+	}
+
+	private fun panelTap(x: Float, y: Float) {
+		if (y < listTop()) {
+			if (abcRect.contains(x, y)) listener?.onPanelClose()
+			else if (clearRect.contains(x, y)) listener?.onPanelClear()
+			return
+		}
+		val idx = ((y - listTop() + panelScroll) / rowH).toInt()
+		val n = panelItems?.size ?: 0
+		if (idx !in 0 until n) return
+		feedback(KeyKind.CHAR)
+		when {
+			x < padSide + 44f * d -> listener?.onPanelPin(idx)
+			x > width - padSide - 44f * d -> listener?.onPanelDelete(idx)
+			else -> listener?.onPanelPick(idx)
+		}
+	}
+
+	private fun drawClip(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+		prep(color, 2f * d)
+		tmp.set(cx - s * 0.85f, cy - s * 0.8f, cx + s * 0.85f, cy + s * 1.15f)
+		canvas.drawRoundRect(tmp, 3f * d, 3f * d, stroke)
+		paint.color = color
+		tmp.set(cx - s * 0.4f, cy - s * 1.15f, cx + s * 0.4f, cy - s * 0.5f)
+		canvas.drawRoundRect(tmp, 2f * d, 2f * d, paint)
+	}
+
+	private fun enterCursor(p: Ptr, x: Float, y: Float) {
+		p.cursorMode = true
+		p.consumed = true
+		p.curX = x
+		p.curY = y
+		feedback(KeyKind.SPACE)
+		invalidate()
+	}
+
+	private fun spaceMove(p: Ptr, x: Float, y: Float) {
+		p.lastX = x
+		p.lastY = y
+		if (p.cursorMode) {
+			val sx = 14f * d
+			val sy = 30f * d
+			while (x - p.curX >= sx) { listener?.onCursor(1, 0); p.curX += sx }
+			while (p.curX - x >= sx) { listener?.onCursor(-1, 0); p.curX -= sx }
+			while (y - p.curY >= sy) { listener?.onCursor(0, 1); p.curY += sy }
+			while (p.curY - y >= sy) { listener?.onCursor(0, -1); p.curY -= sy }
+			return
+		}
+		val dx = x - p.spaceX
+		if (abs(dx) > 10f * d) {
+			if (prefs.langSwipe) {
+				p.longRunnable?.let { handler.removeCallbacks(it) }
+				p.longRunnable = null
+				if (!p.langDone && abs(dx) > 56f * d) {
+					p.consumed = true
+					p.langDone = true
+					listener?.onSwipeLang(if (dx > 0) 1 else -1)
+					feedback(KeyKind.SPACE)
+					invalidate()
+				}
+			} else if (prefs.cursorSwipe) {
+				enterCursor(p, x, y)
+			}
+		}
+	}
+
 	private fun drawClose(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
 		prep(color, 2.2f * d)
 		path.reset()
@@ -500,6 +709,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	override fun onTouchEvent(e: MotionEvent): Boolean {
+		if (panelItems != null) {
+			if (e.actionMasked == MotionEvent.ACTION_DOWN) panelBar = e.y < barH
+			if (!panelBar) return panelTouch(e)
+		}
 		when (e.actionMasked) {
 			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
 				val i = e.actionIndex
@@ -526,6 +739,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private fun onDown(id: Int, x: Float, y: Float) {
 		val c = hit(x, y, true) ?: return
 		val p = Ptr(c, x)
+		p.lastY = y
 		pointers[id] = p
 		if (page == 0 && prefs.swipeTyping && isLetterKey(c)) {
 			p.trailValid = true
@@ -557,16 +771,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		}
 		if (p.cell.row < 0) return
 
-		// свайп по пробелу меняет язык
-		if (p.cell.key.kind == KeyKind.SPACE && prefs.langSwipe) {
-			val dx = x - p.spaceX
-			if (!p.langDone && abs(dx) > 56f * d) {
-				p.consumed = true
-				p.langDone = true
-				listener?.onSwipeLang(if (dx > 0) 1 else -1)
-				feedback(KeyKind.SPACE)
-				invalidate()
-			}
+		// пробел: свайп меняет язык, зажатие и движение двигает курсор
+		if (p.cell.key.kind == KeyKind.SPACE && (prefs.langSwipe || prefs.cursorSwipe)) {
+			spaceMove(p, x, y)
 			return
 		}
 
@@ -643,10 +850,13 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	private fun scheduleLong(p: Ptr) {
 		val k = p.cell.key
-		val wants = (k.kind == KeyKind.CHAR && k.alts.isNotEmpty()) || k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS
+		val wants = (k.kind == KeyKind.CHAR && k.alts.isNotEmpty()) || k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS ||
+			(k.kind == KeyKind.SPACE && prefs.cursorSwipe && prefs.langSwipe)
 		if (!wants) return
 		val r = Runnable {
-			if (k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS) {
+			if (k.kind == KeyKind.SPACE) {
+				enterCursor(p, p.lastX, p.lastY)
+			} else if (k.kind == KeyKind.LANG || k.kind == KeyKind.SETTINGS) {
 				p.consumed = true
 				listener?.onLongAction(k.kind)
 			} else {
