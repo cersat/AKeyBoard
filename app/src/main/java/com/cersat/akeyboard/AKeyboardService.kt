@@ -93,6 +93,10 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		candidatesStart: Int, candidatesEnd: Int,
 	) {
 		super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+		if (swipeAlts != null) {
+			val b = currentInputConnection?.getTextBeforeCursor(lastSwipeWord.length + 1, 0)?.toString()
+			if (b != null && b != lastSwipeWord + " ") swipeAlts = null
+		}
 		updateAutoCaps()
 		refreshSuggestions()
 		view?.invalidate()
@@ -193,7 +197,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		val ic = currentInputConnection ?: return
 		val v = view ?: return
 		val alts = swipeAlts
-		if (alts != null && word in alts) {
+		val tail = ic.getTextBeforeCursor(lastSwipeWord.length + 1, 0)?.toString()
+		if (alts != null && word in alts && tail == lastSwipeWord + " ") {
 			ic.deleteSurroundingText(lastSwipeWord.length + 1, 0)
 			ic.commitText("$word ", 1)
 			swipeAlts = null
@@ -202,7 +207,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		} else {
 			val before = ic.getTextBeforeCursor(30, 0)?.toString() ?: ""
 			val prefix = wordRegex.find(before)?.value ?: ""
-			if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
+			// подсказка могла устареть: чужой текст не стираем
+			if (prefix.isNotEmpty() && word.startsWith(prefix, ignoreCase = true)) ic.deleteSurroundingText(prefix.length, 0)
 			ic.commitText("$word ", 1)
 			dict().learn(word)
 		}
