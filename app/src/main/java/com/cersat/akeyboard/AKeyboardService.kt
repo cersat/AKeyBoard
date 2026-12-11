@@ -28,6 +28,9 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private var swipeAlts: List<String>? = null
 	private var lastSwipeWord = ""
 
+	/** Что свайп вставил последним: слово и, если включено, пробел после него. */
+	private var swipeTail = ""
+
 	private val capsRegex = Regex("(?s)(.*[.!?…]\\s+|.*\\n|)")
 	private val wordRegex = Regex("\\p{L}+$")
 
@@ -71,8 +74,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		loadLayouts()
 		val cls = info.inputType and InputType.TYPE_MASK_CLASS
 		val v = view ?: return
-		v.page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
-			cls == InputType.TYPE_CLASS_DATETIME
+		v.page = if (prefs.autoNumPage && (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
+			cls == InputType.TYPE_CLASS_DATETIME)
 		) 1 else 0
 		v.shiftState = 0
 		swipeAlts = null
@@ -94,8 +97,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	) {
 		super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
 		if (swipeAlts != null) {
-			val b = currentInputConnection?.getTextBeforeCursor(lastSwipeWord.length + 1, 0)?.toString()
-			if (b != null && b != lastSwipeWord + " ") swipeAlts = null
+			val b = currentInputConnection?.getTextBeforeCursor(swipeTail.length, 0)?.toString()
+			if (b != null && b != swipeTail) swipeAlts = null
 		}
 		updateAutoCaps()
 		refreshSuggestions()
@@ -111,7 +114,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private fun updateEnterLabel(info: EditorInfo) {
 		val multiline = (info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
 		val noAction = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
-		view?.enterLabel = if (multiline || noAction) null else when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
+		view?.enterLabel = if (multiline || noAction || !prefs.enterActionLabel) null else when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
 			EditorInfo.IME_ACTION_GO -> "Вперёд"
 			EditorInfo.IME_ACTION_SEARCH -> "Поиск"
 			EditorInfo.IME_ACTION_SEND -> "Отпр."
@@ -169,11 +172,11 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		}
 		val before = ic.getTextBeforeCursor(30, 0)?.toString() ?: ""
 		val prefix = wordRegex.find(before)?.value ?: ""
-		v.setSuggestions(if (prefix.isEmpty()) emptyList() else dict().suggest(prefix))
+		v.setSuggestions(if (prefix.isEmpty()) emptyList() else dict().suggest(prefix, prefs.suggestCount))
 	}
 
 	private fun learnLastWord() {
-		if (!prefs.suggestions || !isPlainText(currentInputEditorInfo)) return
+		if (!prefs.suggestions || !prefs.learnWords || !isPlainText(currentInputEditorInfo)) return
 		val before = currentInputConnection?.getTextBeforeCursor(30, 0)?.toString() ?: return
 		val w = wordRegex.find(before)?.value ?: return
 		if (w.length >= 2) dict().learn(w)
@@ -197,20 +200,21 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		val ic = currentInputConnection ?: return
 		val v = view ?: return
 		val alts = swipeAlts
-		val tail = ic.getTextBeforeCursor(lastSwipeWord.length + 1, 0)?.toString()
-		if (alts != null && word in alts && tail == lastSwipeWord + " ") {
-			ic.deleteSurroundingText(lastSwipeWord.length + 1, 0)
-			ic.commitText("$word ", 1)
+		val tail = ic.getTextBeforeCursor(swipeTail.length, 0)?.toString()
+		if (alts != null && word in alts && tail == swipeTail) {
+			ic.deleteSurroundingText(swipeTail.length, 0)
+			ic.commitText(if (prefs.spaceAfterSwipe) "$word " else word, 1)
 			swipeAlts = null
 			lastSwipeWord = ""
-			dict().learn(word)
+			swipeTail = ""
+			if (prefs.learnWords) dict().learn(word)
 		} else {
 			val before = ic.getTextBeforeCursor(30, 0)?.toString() ?: ""
 			val prefix = wordRegex.find(before)?.value ?: ""
 			// подсказка могла устареть: чужой текст не стираем
 			if (prefix.isNotEmpty() && word.startsWith(prefix, ignoreCase = true)) ic.deleteSurroundingText(prefix.length, 0)
-			ic.commitText("$word ", 1)
-			dict().learn(word)
+			ic.commitText(if (prefs.spaceAfterSuggestion) "$word " else word, 1)
+			if (prefs.learnWords) dict().learn(word)
 		}
 		if (v.shiftState == 1) v.shiftState = 0
 		updateAutoCaps()
@@ -221,7 +225,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	override fun onSwipe(trail: List<String>) {
 		val ic = currentInputConnection ?: return
 		val v = view ?: return
-		val words = dict().swipe(trail)
+		val words = dict().swipe(trail, prefs.suggestCount)
 		if (words.isEmpty()) return
 		fun cased(w: String) = when (v.shiftState) {
 			1 -> w.replaceFirstChar { it.uppercase() }
@@ -231,8 +235,9 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 		val shown = words.map { cased(it) }
 		val prev = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
 		if (prev.isNotEmpty() && !prev[0].isWhitespace() && prev[0] !in "([{«\"'") ic.commitText(" ", 1)
-		ic.commitText(shown[0] + " ", 1)
 		lastSwipeWord = shown[0]
+		swipeTail = if (prefs.spaceAfterSwipe) shown[0] + " " else shown[0]
+		ic.commitText(swipeTail, 1)
 		swipeAlts = shown
 		v.setSuggestions(shown)
 		if (v.shiftState == 1) v.shiftState = 0
@@ -284,7 +289,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				learnLastWord()
 				val now = SystemClock.uptimeMillis()
 				var done = false
-				if (prefs.doubleSpacePeriod && ic != null && now - lastSpaceTap < 400) {
+				if (prefs.doubleSpacePeriod && ic != null && now - lastSpaceTap < prefs.doubleTapWindow) {
 					val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
 					if (before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
 						ic.deleteSurroundingText(1, 0)
@@ -302,7 +307,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				val now = SystemClock.uptimeMillis()
 				v.shiftState = when (v.shiftState) {
 					0 -> 1
-					1 -> if (now - lastShiftTap < 400) 2 else 0
+					1 -> if (prefs.capsLockDouble && now - lastShiftTap < prefs.doubleTapWindow) 2 else 0
 					else -> 0
 				}
 				lastShiftTap = now
@@ -358,7 +363,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			val sensitive = cm.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
 			if (sensitive) return
 			val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-			if (!t.isNullOrBlank() && t.length <= 5000) clips.add(t)
+			if (!t.isNullOrBlank() && t.length <= 5000) clips.add(t, prefs.clipLimit)
 		} catch (e: Exception) {
 			// доступ к буферу может быть закрыт системой
 		}

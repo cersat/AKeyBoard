@@ -241,6 +241,13 @@ class BuildOptions(
 	val showHardSign: Boolean,
 	val langButton: Boolean,
 	val longSymbols: Boolean,
+	/** Высота ряда цифр и нижнего ряда относительно обычной. */
+	val numRowHf: Float = 0.9f,
+	val bottomHf: Float = 1f,
+	val commaKey: Boolean = true,
+	val periodKey: Boolean = true,
+	/** Множитель ширины пробела. */
+	val spaceScale: Float = 1f,
 )
 
 object KeyboardBuilder {
@@ -362,7 +369,7 @@ object KeyboardBuilder {
 		if (o.numberRow) {
 			val w = units / 10f
 			rows.add(
-				Row("1 2 3 4 5 6 7 8 9 0".split(" ").map { Key(KeyKind.CHAR, it, w, al(DIGIT_ALTS[it].orEmpty())) }, 0.9f),
+				Row("1 2 3 4 5 6 7 8 9 0".split(" ").map { Key(KeyKind.CHAR, it, w, al(DIGIT_ALTS[it].orEmpty())) }, o.numRowHf),
 			)
 		}
 		rows.add(Row(keyRow(r1, units, def, letters, o, 1)))
@@ -378,12 +385,14 @@ object KeyboardBuilder {
 
 		val bottom = ArrayList<Key>()
 		bottom.add(Key(KeyKind.SYMBOLS, if (page == 0) "?123" else "ABC", 1.5f))
+		// ?123 и Enter занимают 3 единицы, остальное зависит от включённых клавиш
+		val rest = 3f + listOf(o.langButton, o.commaKey, o.periodKey).count { it }
 		if (o.langButton) bottom.add(Key(KeyKind.LANG, weight = 1f))
-		bottom.add(Key(KeyKind.CHAR, ",", 1f, al(SIGN_PANEL), hint = "?", grid = true))
-		bottom.add(Key(KeyKind.SPACE, weight = units - (if (o.langButton) 6f else 5f)))
-		bottom.add(Key(KeyKind.CHAR, ".", 1f, al(SIGN_PANEL), hint = "?", grid = true))
+		if (o.commaKey) bottom.add(Key(KeyKind.CHAR, ",", 1f, al(SIGN_PANEL), hint = "?", grid = true))
+		bottom.add(Key(KeyKind.SPACE, weight = (units - rest) * o.spaceScale))
+		if (o.periodKey) bottom.add(Key(KeyKind.CHAR, ".", 1f, al(SIGN_PANEL), hint = "?", grid = true))
 		bottom.add(Key(KeyKind.ENTER, weight = 1.5f))
-		rows.add(Row(bottom))
+		rows.add(Row(bottom, o.bottomHf))
 		return rows
 	}
 

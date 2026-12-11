@@ -40,12 +40,12 @@ class ClipStore(private val context: Context) {
 	/** Закреплённые, затем остальные: порядок для показа в панели. */
 	fun list(): List<Clip> = items.filter { it.pinned } + items.filter { !it.pinned }
 
-	fun add(text: String) {
+	fun add(text: String, limit: Int = 40) {
 		val old = items.firstOrNull { it.text == text }
 		val pinned = old?.pinned ?: false
 		if (old != null) items.remove(old)
 		items.add(0, Clip(text, pinned))
-		while (items.count { !it.pinned } > 40) {
+		while (items.count { !it.pinned } > limit) {
 			items.remove(items.last { !it.pinned })
 		}
 		save()

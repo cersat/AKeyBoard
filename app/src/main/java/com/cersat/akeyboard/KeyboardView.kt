@@ -81,7 +81,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	var shiftState = 0 // 0 выкл, 1 одна буква, 2 caps
 	var enterLabel: String? = null
 
-	private var theme = Theme.of(prefs.theme, prefs.accentColor)
+	private var theme = Theme.of(prefs)
 	private var rows: List<Row> = emptyList()
 	private val cells = ArrayList<Cell>()
 	private val barCells = ArrayList<Cell>()
@@ -91,12 +91,22 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private var navInset = 0
 
 	private val d = resources.displayMetrics.density
-	private val barH = 44f * d
-	private val gap = 1.5f * d
-	private val radius = 6f * d
-	private val padSide = 3f * d
-	private val padBottom = 6f * d
+	// размеры берутся из настроек в loadDims()
+	private var barH = 44f * d
+	private var gap = 1.5f * d
+	private var radius = 6f * d
+	private var padSide = 3f * d
+	private var padBottom = 6f * d
 	private val toggleW = 38f * d
+	private var barButtons = 0
+
+	private fun loadDims() {
+		barH = if (prefs.showBar) prefs.barHeight * d else 0f
+		gap = prefs.keyGap / 10f * d
+		radius = prefs.keyRadius * d
+		padSide = prefs.sidePadding * d
+		padBottom = prefs.bottomPadding * d
+	}
 
 	private val rectBg = RectF()
 	private val tmp = RectF()
@@ -113,6 +123,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private var vibrator: Vibrator? = null
 	private val sounds = KeySounds(context)
 	private var face: Typeface = Typeface.DEFAULT
+	/** Шрифт букв на клавишах (может быть жирным). */
+	private var keyFace: Typeface = Typeface.DEFAULT
+	private var keyFakeBold = false
 	private var geoFace: Typeface? = null
 
 	// ---------- панель (буфер обмена) ----------
@@ -173,14 +186,24 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	fun rebuild() {
-		theme = Theme.of(prefs.theme, prefs.accentColor)
+		theme = Theme.of(prefs)
+		loadDims()
 		val o = BuildOptions(
 			numberRow = prefs.numberRow,
 			showHardSign = prefs.showHardSign,
 			langButton = prefs.langButton,
 			longSymbols = prefs.longPressSymbols,
+			numRowHf = prefs.numRowHeight / 100f,
+			bottomHf = prefs.bottomRowHeight / 100f,
+			commaKey = prefs.commaKey,
+			periodKey = prefs.periodKey,
+			spaceScale = prefs.spaceWidth / 100f,
 		)
 		face = faceFor(layout)
+		val geo = layout.id == "ka"
+		keyFace = if (prefs.boldKeys && !geo) Typeface.create(face, Typeface.BOLD) else face
+		// грузинский шрифт без жирного начертания: жирность рисуем сами
+		keyFakeBold = prefs.boldKeys && geo
 		rows = KeyboardBuilder.build(layout, page, o)
 		layoutCells()
 		requestLayout()
@@ -189,7 +212,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	/** Для грузинской раскладки берём обычное начертание Noto Sans Georgian: системный запасной шрифт рисует жирно. */
 	private fun faceFor(l: LayoutDef): Typeface {
-		if (l.id != "ka") return Typeface.DEFAULT
+		if (l.id != "ka") return when (prefs.font) {
+			"condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+			"serif" -> Typeface.SERIF
+			"mono" -> Typeface.MONOSPACE
+			else -> Typeface.DEFAULT
+		}
 		var g = geoFace
 		if (g == null) {
 			g = try {
@@ -253,11 +281,19 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		barCells.clear()
 		val w = width.toFloat()
 		if (w <= 0f) return
+		barButtons = 0
+		if (barH <= 0f) return
 		var x = w - padSide
-		for (kind in listOf(KeyKind.CLOSE, KeyKind.SETTINGS, KeyKind.CLIP)) {
+		val buttons = listOfNotNull(
+			KeyKind.CLOSE.takeIf { prefs.barClose },
+			KeyKind.SETTINGS.takeIf { prefs.barSettings },
+			KeyKind.CLIP.takeIf { prefs.barClip },
+		)
+		for (kind in buttons) {
 			barCells.add(Cell(Key(kind), RectF(x - toggleW, 0f, x, barH), -1))
 			x -= toggleW
 		}
+		barButtons = buttons.size
 		val left = padSide
 		val area = x - left
 		if (suggestions.isNotEmpty()) {
@@ -297,17 +333,20 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		}
 
 		for (p in pointers.values) {
-			if (p.swiping) drawTrail(canvas, p)
+			if (p.swiping) {
+				if (prefs.swipeTrail) drawTrail(canvas, p)
+			}
 			else if (p.longShown) drawAltPopup(canvas, p)
 			else if (prefs.preview && p.cell.row >= 0 && p.cell.key.kind == KeyKind.CHAR) drawPreview(canvas, p.cell)
 		}
 	}
 
 	private fun drawBar(canvas: Canvas) {
+		if (barH <= 0f) return
 		val pressed = pointers.values.map { it.cell.key }
-		if (suggestions.isEmpty()) {
+		if (suggestions.isEmpty() && prefs.barLabel) {
 			textPaint.color = theme.dim
-			textPaint.textSize = sp(13f)
+			textPaint.textSize = sp(13f) * prefs.barTextSize / 100f
 			textPaint.textAlign = Paint.Align.LEFT
 			textPaint.typeface = face
 			canvas.drawText(layout.name, padSide + 8f * d, barH / 2f + textPaint.textSize / 3f, textPaint)
@@ -323,12 +362,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 						paint.color = theme.pressed
 						canvas.drawRoundRect(tmp, radius, radius, paint)
 					}
-					textPaint.color = if (i == 3) theme.text else theme.dim
-					textPaint.textSize = sp(16f)
+					textPaint.color = if (i == barButtons) theme.text else theme.dim
+					textPaint.textSize = sp(16f) * prefs.barTextSize / 100f
 					textPaint.typeface = face
 					canvas.drawText(fit(k.label, c.rect.width() - 8f * d), c.rect.centerX(), barH / 2f + textPaint.textSize * 0.35f, textPaint)
 					textPaint.typeface = face
-					if (i > 3) {
+					if (i > barButtons) {
 						stroke.color = theme.dim
 						stroke.strokeWidth = 1f * d
 						canvas.drawLine(c.rect.left, barH * 0.28f, c.rect.left, barH * 0.72f, stroke)
@@ -357,27 +396,32 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val cx = r.centerX()
 		val cy = r.centerY()
 		val icon = minOf(r.width(), r.height()) * 0.22f
+		val ts = prefs.keyTextSize / 100f
 		when (k.kind) {
 			KeyKind.CHAR -> {
 				textPaint.color = theme.text
-				textPaint.textSize = sp(if (k.letter || k.label.length == 1) 22f else 18f)
+				textPaint.textSize = sp(if (k.letter || k.label.length == 1) 22f else 18f) * ts
+				textPaint.typeface = keyFace
+				textPaint.isFakeBoldText = keyFakeBold
 				canvas.drawText(label(k), cx, cy + textPaint.textSize * 0.35f, textPaint)
+				textPaint.typeface = face
+				textPaint.isFakeBoldText = false
 				if (prefs.hints && k.alts.isNotEmpty() && r.height() > 30f * d) {
 					textPaint.color = theme.dim
-					textPaint.textSize = sp(10f)
+					textPaint.textSize = sp(10f) * prefs.hintTextSize / 100f
 					val h = k.hint ?: k.alts[0]
 					val hint = if (k.letter && shiftState != 0) layout.shifted(h) else h
 					canvas.drawText(hint, r.right - 9f * d, r.top + 13f * d, textPaint)
 				}
 			}
-			KeyKind.SPACE -> {
+			KeyKind.SPACE -> if (prefs.spaceLabel) {
 				textPaint.color = theme.dim
-				textPaint.textSize = sp(12f)
+				textPaint.textSize = sp(12f) * ts
 				canvas.drawText(layout.name, cx, cy + textPaint.textSize * 0.35f, textPaint)
 			}
 			KeyKind.SYMBOLS, KeyKind.PAGE -> {
 				textPaint.color = theme.text
-				textPaint.textSize = sp(15f)
+				textPaint.textSize = sp(15f) * ts
 				canvas.drawText(k.label, cx, cy + textPaint.textSize * 0.35f, textPaint)
 			}
 			KeyKind.SHIFT -> drawShift(canvas, cx, cy, icon, shiftState)
@@ -386,8 +430,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			KeyKind.ENTER -> {
 				val t = enterLabel
 				if (t != null) {
-					textPaint.color = 0xFFFFFFFF.toInt()
-					textPaint.textSize = sp(14f)
+					textPaint.color = theme.onAccent
+					textPaint.textSize = sp(14f) * ts
 					canvas.drawText(t, cx, cy + textPaint.textSize * 0.35f, textPaint)
 				} else drawEnter(canvas, cx, cy, icon)
 			}
@@ -405,15 +449,16 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			i += 2
 		}
 		stroke.color = theme.accent
-		stroke.strokeWidth = 5f * d
-		stroke.alpha = 170
+		stroke.strokeWidth = prefs.trailWidth * d
+		stroke.alpha = (prefs.trailOpacity.coerceIn(10, 100) * 255 / 100)
 		canvas.drawPath(path, stroke)
 		stroke.alpha = 255
 	}
 
 	private fun drawPreview(canvas: Canvas, c: Cell) {
-		val w = c.rect.width() * 1.25f
-		val h = keyHeight() * 1.15f
+		val ps = prefs.previewSize / 100f
+		val w = c.rect.width() * 1.25f * ps
+		val h = keyHeight() * 1.15f * ps
 		var left = c.rect.centerX() - w / 2f
 		left = maxOf(2f * d, minOf(left, width - w - 2f * d))
 		val top = maxOf(0f, c.rect.top - h - 2f * d)
@@ -421,8 +466,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		paint.color = theme.popup
 		canvas.drawRoundRect(tmp, radius * 1.5f, radius * 1.5f, paint)
 		textPaint.color = theme.text
-		textPaint.textSize = sp(30f)
+		textPaint.textSize = sp(30f) * ps
+		textPaint.typeface = keyFace
+		textPaint.isFakeBoldText = keyFakeBold
 		canvas.drawText(label(c.key), tmp.centerX(), tmp.centerY() + textPaint.textSize * 0.35f, textPaint)
+		textPaint.typeface = face
+		textPaint.isFakeBoldText = false
 	}
 
 	private fun drawAltPopup(canvas: Canvas, p: Ptr) {
@@ -441,8 +490,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				paint.color = theme.accent
 				canvas.drawRoundRect(tmp, radius, radius, paint)
 			}
-			textPaint.color = if (i == p.sel) 0xFFFFFFFF.toInt() else theme.text
-			textPaint.textSize = sp(if (p.popupRows > 1) 20f else 24f)
+			textPaint.color = if (i == p.sel) theme.onAccent else theme.text
+			textPaint.textSize = sp(if (p.popupRows > 1) 20f else 24f) * prefs.altPopupSize / 100f
 			canvas.drawText(a, l + cw / 2f, t + ch / 2f + textPaint.textSize * 0.35f, textPaint)
 		}
 	}
@@ -493,7 +542,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	private fun drawEnter(canvas: Canvas, cx: Float, cy: Float, s: Float) {
-		prep(0xFFFFFFFF.toInt(), 2.2f * d)
+		prep(theme.onAccent, 2.2f * d)
 		path.reset()
 		path.moveTo(cx + s, cy - s * 0.8f)
 		path.lineTo(cx + s, cy + s * 0.2f)
@@ -633,8 +682,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		p.lastX = x
 		p.lastY = y
 		if (p.cursorMode) {
-			val sx = 14f * d
-			val sy = 30f * d
+			val sx = prefs.cursorStepX * d
+			val sy = prefs.cursorStepY * d
 			while (x - p.curX >= sx) { listener?.onCursor(1, 0); p.curX += sx }
 			while (p.curX - x >= sx) { listener?.onCursor(-1, 0); p.curX -= sx }
 			while (y - p.curY >= sy) { listener?.onCursor(0, 1); p.curY += sy }
@@ -646,7 +695,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			if (prefs.langSwipe) {
 				p.longRunnable?.let { handler.removeCallbacks(it) }
 				p.longRunnable = null
-				if (!p.langDone && abs(dx) > 56f * d) {
+				if (!p.langDone && abs(dx) > prefs.langSwipeDistance * d) {
 					p.consumed = true
 					p.langDone = true
 					listener?.onSwipeLang(if (dx > 0) 1 else -1)
@@ -793,7 +842,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				if (isLetterKey(n)) {
 					val l = n.key.label.lowercase()
 					if (p.trail.last() != l) p.trail.add(l)
-					if (p.trail.size >= 3) p.swiping = true
+					if (p.trail.size >= prefs.swipeMinKeys) p.swiping = true
 				} else {
 					p.trailValid = false
 					p.swiping = false
@@ -840,12 +889,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		val r = object : Runnable {
 			override fun run() {
 				listener?.onAction(KeyKind.DEL)
-				feedback(KeyKind.DEL, prefs.delRepeatSound)
-				handler.postDelayed(this, 45)
+				feedback(KeyKind.DEL, prefs.delRepeatSound, prefs.delRepeatVibration)
+				handler.postDelayed(this, prefs.delRepeatInterval.toLong())
 			}
 		}
 		p.repeatRunnable = r
-		handler.postDelayed(r, 400)
+		handler.postDelayed(r, prefs.delRepeatDelay.toLong())
 	}
 
 	private fun scheduleLong(p: Ptr) {
@@ -866,20 +915,20 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 					p.popupCols = (p.alts.size + 1) / 2
 					p.popupRows = 2
 					p.popupCellW = (width - 8f * d) / p.popupCols
-					p.popupCellH = keyHeight() * 0.85f
+					p.popupCellH = keyHeight() * 0.85f * prefs.altPopupSize / 100f
 					p.sel = -1
 				} else {
 					p.popupCols = p.alts.size
 					p.popupRows = 1
-					p.popupCellW = minOf(p.cell.rect.width() * 1.05f, width / maxOf(p.alts.size, 1).toFloat())
-					p.popupCellH = keyHeight() * 1.1f
+					p.popupCellW = minOf(p.cell.rect.width() * 1.05f * prefs.altPopupSize / 100f, width / maxOf(p.alts.size, 1).toFloat())
+					p.popupCellH = keyHeight() * 1.1f * prefs.altPopupSize / 100f
 					p.sel = 0
 				}
 				val total = p.popupCellW * p.popupCols
 				p.popupLeft = maxOf(2f * d, minOf(p.cell.rect.centerX() - total / 2f, width - total - 2f * d))
 				p.popupTop = maxOf(0f, p.cell.rect.top - p.popupCellH * p.popupRows - 2f * d)
 				p.longShown = true
-				feedback(KeyKind.CHAR)
+				feedback(KeyKind.CHAR, vib = prefs.longPressVibration)
 			}
 			invalidate()
 		}
@@ -889,25 +938,25 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	// ---------- отклик ----------
 
-	private fun feedback(kind: KeyKind, sound: Boolean = true) {
+	private fun feedback(kind: KeyKind, sound: Boolean = true, vib: Boolean = true) {
 		val ms = prefs.vibration
-		if (ms > 0) vibrate(ms)
+		if (ms > 0 && vib) vibrate(ms)
 		if (prefs.sound && (sound || kind != KeyKind.DEL)) sounds.play(kind, prefs.soundVolume, prefs.soundStyle)
 	}
 
 	private fun vibrate(ms: Int) {
-		var v = vibrator
-		if (v == null) {
-			v = if (Build.VERSION.SDK_INT >= 31) {
+		val v: Vibrator = vibrator ?: (
+			if (Build.VERSION.SDK_INT >= 31) {
 				(context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
 			} else {
 				@Suppress("DEPRECATION")
 				context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
 			}
-			vibrator = v
-		}
+			).also { vibrator = it }
 		if (Build.VERSION.SDK_INT >= 26) {
-			v.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+			val s = prefs.vibStrength
+			val amp = if (s in 1..255 && v.hasAmplitudeControl()) s else VibrationEffect.DEFAULT_AMPLITUDE
+			v.vibrate(VibrationEffect.createOneShot(ms.toLong(), amp))
 		} else {
 			@Suppress("DEPRECATION")
 			v.vibrate(ms.toLong())

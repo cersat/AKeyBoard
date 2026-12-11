@@ -11,7 +11,22 @@ class Theme(
 	val dim: Int,
 	val accent: Int,
 	val popup: Int,
+	/** Текст и значки на акцентном цвете (Enter, выбранный символ). */
+	val onAccent: Int = 0xFFFFFFFF.toInt(),
 ) {
+	/** Цвета по именам: для своей темы. */
+	fun get(name: String): Int = when (name) {
+		"bg" -> bg
+		"key" -> key
+		"fn" -> fn
+		"pressed" -> pressed
+		"text" -> text
+		"dim" -> dim
+		"accent" -> accent
+		"popup" -> popup
+		else -> onAccent
+	}
+
 	companion object {
 		val DARK = Theme(
 			bg = 0xFF1B1B1F.toInt(),
@@ -67,11 +82,31 @@ class Theme(
 			)
 		}
 
-		fun of(id: String, accent: Int): Theme = when (id) {
+		/** Имена цветов своей темы и подписи для настроек. */
+		val COLORS = listOf(
+			"bg" to "Фон",
+			"key" to "Клавиши",
+			"fn" to "Служебные клавиши",
+			"pressed" to "Нажатая клавиша",
+			"text" to "Текст",
+			"dim" to "Второстепенный текст",
+			"accent" to "Акцент (Enter, Shift)",
+			"popup" to "Всплывающие окна",
+			"onAccent" to "Текст на акценте",
+		)
+
+		fun base(id: String, accent: Int): Theme = when (id) {
 			"amoled" -> AMOLED
 			"light" -> LIGHT
 			"color" -> colored(accent)
 			else -> DARK
 		}
+
+		fun custom(p: Prefs): Theme {
+			fun c(n: String) = p.customColor(n, DARK.get(n))
+			return Theme(c("bg"), c("key"), c("fn"), c("pressed"), c("text"), c("dim"), c("accent"), c("popup"), c("onAccent"))
+		}
+
+		fun of(p: Prefs): Theme = if (p.theme == "custom") custom(p) else base(p.theme, p.accentColor)
 	}
 }
