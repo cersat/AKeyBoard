@@ -146,6 +146,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	val panelOpen: Boolean get() = panelItems != null
 
 	fun showPanel(title: String, items: List<PanelItem>) {
+		closeEmoji()
 		panelTitle = title
 		panelItems = items
 		panelScroll = 0f
@@ -160,6 +161,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	fun hidePanel() {
 		panelItems = null
+		closeEmoji()
 		invalidate()
 	}
 
@@ -198,6 +200,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			commaKey = prefs.commaKey,
 			periodKey = prefs.periodKey,
 			spaceScale = prefs.spaceWidth / 100f,
+			emojiKey = prefs.emojiKey,
 		)
 		face = faceFor(layout)
 		val geo = layout.id == "ka"
@@ -275,6 +278,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			y += rh
 		}
 		layoutBar()
+		emojiDirty = true
 	}
 
 	private fun layoutBar() {
@@ -311,6 +315,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		textPaint.typeface = face
 		textPaint.isFakeBoldText = false
 		drawBar(canvas)
+		if (emojiOpen) {
+			drawEmoji(canvas)
+			return
+		}
 		if (panelItems != null) {
 			drawPanel(canvas)
 			return
@@ -427,6 +435,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			KeyKind.SHIFT -> drawShift(canvas, cx, cy, icon, shiftState)
 			KeyKind.DEL -> drawBackspace(canvas, cx, cy, icon)
 			KeyKind.LANG -> drawGlobe(canvas, cx, cy, icon * 0.95f)
+			KeyKind.EMOJI -> drawSmiley(canvas, cx, cy, icon * 0.95f, theme.text)
 			KeyKind.ENTER -> {
 				val t = enterLabel
 				if (t != null) {
@@ -729,6 +738,310 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		}
 	}
 
+	// ---------- панель эмодзи ----------
+
+	private class EmojiCell(val text: String, val x: Float, val y: Float)
+
+	private var emojiOpen = false
+	private var emojiDirty = true
+	/** Категория 0 — недавние, дальше категории из EmojiData. */
+	private var emojiGroups: List<List<String>> = emptyList()
+	private val emojiCells = ArrayList<EmojiCell>()
+	private val emojiHeaders = ArrayList<Pair<String, Float>>()
+	private var sectionTop = FloatArray(0)
+	private var emojiContentH = 0f
+	private var emojiCellW = 0f
+	private var emojiCellH = 0f
+	private var emojiScroll = 0f
+	private var eActive = false
+	private var eDownY = 0f
+	private var eLastY = 0f
+	private var eScrolled = false
+	private var eDelRepeat: Runnable? = null
+	private val tabH = 44f * d
+	private val sectionH = 26f * d
+	private val stripSideW = 56f * d
+	private val recentMax = 32
+
+	fun showEmoji() {
+		panelItems = null
+		val recent = prefs.emojiRecent.split('\n').filter { it.isNotEmpty() }
+		emojiGroups = listOf(recent) + EmojiData.groups(context)
+		emojiOpen = true
+		emojiDirty = true
+		emojiScroll = 0f
+		invalidate()
+	}
+
+	private fun closeEmoji() {
+		if (!emojiOpen) return
+		emojiOpen = false
+		eActive = false
+		stopEmojiDel()
+	}
+
+	private fun gridBottom() = panelBottom() - tabH
+
+	private fun emojiMaxScroll() = maxOf(0f, emojiContentH - (gridBottom() - barH))
+
+	private fun emojiLayout() {
+		emojiDirty = false
+		emojiCells.clear()
+		emojiHeaders.clear()
+		sectionTop = FloatArray(emojiGroups.size)
+		val usable = width - 2 * padSide
+		if (usable <= 0f) return
+		val cols = maxOf(6, (usable / (44f * d)).toInt())
+		emojiCellW = usable / cols
+		emojiCellH = emojiCellW.coerceIn(40f * d, 54f * d)
+		var y = 0f
+		for ((g, list) in emojiGroups.withIndex()) {
+			sectionTop[g] = y
+			if (list.isEmpty()) continue
+			emojiHeaders.add((if (g == 0) "Недавние" else EmojiData.NAMES[g - 1]) to y)
+			y += sectionH
+			for ((i, e) in list.withIndex()) {
+				emojiCells.add(EmojiCell(e, padSide + (i % cols) * emojiCellW, y + (i / cols) * emojiCellH))
+			}
+			y += ((list.size + cols - 1) / cols) * emojiCellH
+		}
+		emojiContentH = y
+		emojiScroll = emojiScroll.coerceIn(0f, emojiMaxScroll())
+	}
+
+	/** Категория, которая сейчас вверху списка. */
+	private fun currentSection(): Int {
+		var cur = 0
+		for (g in sectionTop.indices) if (emojiGroups[g].isNotEmpty() && sectionTop[g] <= emojiScroll + 1f) cur = g
+		if (emojiScroll >= emojiMaxScroll() - 1f) {
+			// в самом низу подсвечиваем последнюю непустую
+			for (g in sectionTop.indices.reversed()) if (emojiGroups[g].isNotEmpty() && sectionTop[g] >= emojiScroll) return g
+		}
+		return cur
+	}
+
+	private fun drawEmoji(canvas: Canvas) {
+		if (emojiDirty) emojiLayout()
+		val top = barH
+		val bottom = gridBottom()
+		canvas.save()
+		canvas.clipRect(0f, top, width.toFloat(), bottom)
+		textPaint.typeface = Typeface.DEFAULT
+		textPaint.textAlign = Paint.Align.LEFT
+		textPaint.color = theme.dim
+		textPaint.textSize = sp(12f)
+		for ((name, hy) in emojiHeaders) {
+			val y = top + hy - emojiScroll
+			if (y + sectionH < top || y > bottom) continue
+			canvas.drawText(name, padSide + 8f * d, y + sectionH * 0.7f, textPaint)
+		}
+		textPaint.textAlign = Paint.Align.CENTER
+		textPaint.color = theme.text
+		textPaint.textSize = emojiCellH * 0.55f
+		for (c in emojiCells) {
+			val y = top + c.y - emojiScroll
+			if (y + emojiCellH < top || y > bottom) continue
+			canvas.drawText(c.text, c.x + emojiCellW / 2f, y + emojiCellH / 2f + textPaint.textSize * 0.35f, textPaint)
+		}
+		canvas.restore()
+		textPaint.typeface = face
+
+		// нижняя полоса: ABC, категории, стереть
+		val sy = bottom
+		tmp.set(padSide + gap, sy + 4f * d, padSide + stripSideW - gap, sy + tabH - 4f * d)
+		paint.color = theme.fn
+		canvas.drawRoundRect(tmp, radius, radius, paint)
+		textPaint.color = theme.text
+		textPaint.textSize = sp(13f)
+		canvas.drawText("ABC", tmp.centerX(), tmp.centerY() + textPaint.textSize * 0.35f, textPaint)
+		tmp.set(width - padSide - stripSideW + gap, sy + 4f * d, width - padSide - gap, sy + tabH - 4f * d)
+		paint.color = if (eDelRepeat != null) theme.pressed else theme.fn
+		canvas.drawRoundRect(tmp, radius, radius, paint)
+		drawBackspace(canvas, tmp.centerX(), tmp.centerY(), 7f * d)
+		val n = emojiGroups.size
+		if (n == 0) return
+		val tl = padSide + stripSideW
+		val tw = (width - 2 * padSide - 2 * stripSideW) / n
+		val cur = currentSection()
+		for (g in 0 until n) {
+			val cx = tl + tw * (g + 0.5f)
+			val cy = sy + tabH / 2f
+			val col = if (g == cur) theme.accent else theme.dim
+			if (g == cur) {
+				prep(theme.accent, 2f * d)
+				canvas.drawLine(cx - tw * 0.3f, sy + tabH - 3f * d, cx + tw * 0.3f, sy + tabH - 3f * d, stroke)
+			}
+			drawCategory(canvas, g, cx, cy, minOf(tw * 0.3f, 9f * d), col)
+		}
+	}
+
+	private fun emojiTouch(e: MotionEvent): Boolean {
+		val bottom = gridBottom()
+		when (e.actionMasked) {
+			MotionEvent.ACTION_DOWN -> {
+				eActive = true
+				eDownY = e.y
+				eLastY = e.y
+				eScrolled = false
+				if (e.y >= bottom && e.x > width - padSide - stripSideW) {
+					eActive = false
+					feedback(KeyKind.DEL)
+					listener?.onAction(KeyKind.DEL)
+					val r = object : Runnable {
+						override fun run() {
+							listener?.onAction(KeyKind.DEL)
+							feedback(KeyKind.DEL, prefs.delRepeatSound, prefs.delRepeatVibration)
+							handler.postDelayed(this, prefs.delRepeatInterval.toLong())
+						}
+					}
+					eDelRepeat = r
+					handler.postDelayed(r, prefs.delRepeatDelay.toLong())
+					invalidate()
+				}
+			}
+			MotionEvent.ACTION_MOVE -> if (eActive && eDownY < bottom) {
+				if (abs(e.y - eDownY) > 8f * d) eScrolled = true
+				if (eScrolled) {
+					emojiScroll = (emojiScroll - (e.y - eLastY)).coerceIn(0f, emojiMaxScroll())
+					invalidate()
+				}
+				eLastY = e.y
+			}
+			MotionEvent.ACTION_UP -> {
+				if (eActive && !eScrolled) emojiTap(e.x, e.y)
+				eActive = false
+				stopEmojiDel()
+			}
+			MotionEvent.ACTION_CANCEL -> {
+				eActive = false
+				stopEmojiDel()
+			}
+		}
+		return true
+	}
+
+	private fun stopEmojiDel() {
+		eDelRepeat?.let { handler.removeCallbacks(it) }
+		if (eDelRepeat != null) invalidate()
+		eDelRepeat = null
+	}
+
+	private fun emojiTap(x: Float, y: Float) {
+		if (emojiDirty) emojiLayout()
+		val bottom = gridBottom()
+		if (y >= bottom) {
+			if (x < padSide + stripSideW) {
+				feedback(KeyKind.CHAR)
+				listener?.onPanelClose()
+				return
+			}
+			val n = emojiGroups.size
+			if (n == 0) return
+			val tw = (width - 2 * padSide - 2 * stripSideW) / n
+			val g = ((x - padSide - stripSideW) / tw).toInt()
+			if (g !in 0 until n) return
+			feedback(KeyKind.CHAR)
+			emojiScroll = sectionTop[g].coerceIn(0f, emojiMaxScroll())
+			invalidate()
+			return
+		}
+		val cy = y - barH + emojiScroll
+		val c = emojiCells.firstOrNull { x >= it.x && x < it.x + emojiCellW && cy >= it.y && cy < it.y + emojiCellH } ?: return
+		feedback(KeyKind.CHAR)
+		// недавние обновляются в памяти сразу, а на экране - при следующем открытии, чтобы сетка не прыгала
+		val recent = prefs.emojiRecent.split('\n').filter { it.isNotEmpty() && it != c.text }
+		prefs.emojiRecent = (listOf(c.text) + recent).take(recentMax).joinToString("\n")
+		listener?.onText(c.text)
+	}
+
+	// ---------- иконки эмодзи ----------
+
+	private fun drawSmiley(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+		prep(color, 1.8f * d)
+		canvas.drawCircle(cx, cy, s, stroke)
+		paint.color = color
+		canvas.drawCircle(cx - s * 0.35f, cy - s * 0.25f, s * 0.13f, paint)
+		canvas.drawCircle(cx + s * 0.35f, cy - s * 0.25f, s * 0.13f, paint)
+		tmp.set(cx - s * 0.5f, cy - s * 0.35f, cx + s * 0.5f, cy + s * 0.55f)
+		canvas.drawArc(tmp, 25f, 130f, false, stroke)
+	}
+
+	/** Значок категории: 0 недавние, дальше по EmojiData.NAMES. */
+	private fun drawCategory(canvas: Canvas, g: Int, cx: Float, cy: Float, s: Float, color: Int) {
+		prep(color, 1.7f * d)
+		paint.color = color
+		when (g) {
+			0 -> { // часы
+				canvas.drawCircle(cx, cy, s, stroke)
+				canvas.drawLine(cx, cy, cx, cy - s * 0.6f, stroke)
+				canvas.drawLine(cx, cy, cx + s * 0.45f, cy + s * 0.2f, stroke)
+			}
+			1 -> drawSmiley(canvas, cx, cy, s, color)
+			2 -> { // человек
+				canvas.drawCircle(cx, cy - s * 0.45f, s * 0.38f, stroke)
+				tmp.set(cx - s * 0.8f, cy + s * 0.15f, cx + s * 0.8f, cy + s * 1.6f)
+				canvas.drawArc(tmp, 180f, 180f, false, stroke)
+			}
+			3 -> { // лист
+				path.reset()
+				path.moveTo(cx - s * 0.8f, cy + s * 0.8f)
+				path.quadTo(cx - s * 0.9f, cy - s * 0.9f, cx + s * 0.85f, cy - s * 0.85f)
+				path.quadTo(cx + s * 0.9f, cy + s * 0.9f, cx - s * 0.8f, cy + s * 0.8f)
+				canvas.drawPath(path, stroke)
+				canvas.drawLine(cx - s * 0.8f, cy + s * 0.8f, cx + s * 0.2f, cy - s * 0.2f, stroke)
+			}
+			4 -> { // чашка
+				path.reset()
+				path.moveTo(cx - s * 0.8f, cy - s * 0.4f)
+				path.lineTo(cx - s * 0.65f, cy + s * 0.8f)
+				path.lineTo(cx + s * 0.45f, cy + s * 0.8f)
+				path.lineTo(cx + s * 0.6f, cy - s * 0.4f)
+				path.close()
+				canvas.drawPath(path, stroke)
+				tmp.set(cx + s * 0.35f, cy - s * 0.25f, cx + s * 1.0f, cy + s * 0.45f)
+				canvas.drawArc(tmp, -90f, 180f, false, stroke)
+				canvas.drawLine(cx - s * 0.3f, cy - s * 0.95f, cx - s * 0.3f, cy - s * 0.65f, stroke)
+				canvas.drawLine(cx + s * 0.1f, cy - s * 0.95f, cx + s * 0.1f, cy - s * 0.65f, stroke)
+			}
+			5 -> { // дом
+				path.reset()
+				path.moveTo(cx - s, cy - s * 0.05f)
+				path.lineTo(cx, cy - s * 0.95f)
+				path.lineTo(cx + s, cy - s * 0.05f)
+				canvas.drawPath(path, stroke)
+				tmp.set(cx - s * 0.7f, cy - s * 0.3f, cx + s * 0.7f, cy + s * 0.85f)
+				canvas.drawRect(tmp, stroke)
+			}
+			6 -> { // мяч
+				canvas.drawCircle(cx, cy, s, stroke)
+				canvas.drawLine(cx - s, cy, cx + s, cy, stroke)
+				tmp.set(cx - s * 0.5f, cy - s, cx + s * 0.5f, cy + s)
+				canvas.drawOval(tmp, stroke)
+			}
+			7 -> { // лампочка
+				canvas.drawCircle(cx, cy - s * 0.25f, s * 0.65f, stroke)
+				canvas.drawLine(cx - s * 0.3f, cy + s * 0.65f, cx + s * 0.3f, cy + s * 0.65f, stroke)
+				canvas.drawLine(cx - s * 0.2f, cy + s * 0.95f, cx + s * 0.2f, cy + s * 0.95f, stroke)
+			}
+			8 -> { // сердце
+				path.reset()
+				path.moveTo(cx, cy + s * 0.85f)
+				path.cubicTo(cx - s * 1.4f, cy - s * 0.1f, cx - s * 0.6f, cy - s * 1.2f, cx, cy - s * 0.4f)
+				path.cubicTo(cx + s * 0.6f, cy - s * 1.2f, cx + s * 1.4f, cy - s * 0.1f, cx, cy + s * 0.85f)
+				canvas.drawPath(path, stroke)
+			}
+			else -> { // флаг
+				canvas.drawLine(cx - s * 0.7f, cy - s, cx - s * 0.7f, cy + s, stroke)
+				path.reset()
+				path.moveTo(cx - s * 0.7f, cy - s * 0.9f)
+				path.quadTo(cx, cy - s * 1.2f, cx + s * 0.8f, cy - s * 0.75f)
+				path.lineTo(cx + s * 0.8f, cy + s * 0.05f)
+				path.quadTo(cx, cy - s * 0.4f, cx - s * 0.7f, cy - s * 0.1f)
+				canvas.drawPath(path, stroke)
+			}
+		}
+	}
+
 	// ---------- касания ----------
 
 	private fun hit(x: Float, y: Float, allowBar: Boolean): Cell? {
@@ -758,9 +1071,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	}
 
 	override fun onTouchEvent(e: MotionEvent): Boolean {
-		if (panelItems != null) {
+		if (panelItems != null || emojiOpen) {
 			if (e.actionMasked == MotionEvent.ACTION_DOWN) panelBar = e.y < barH
-			if (!panelBar) return panelTouch(e)
+			if (!panelBar) return if (emojiOpen) emojiTouch(e) else panelTouch(e)
 		}
 		when (e.actionMasked) {
 			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -966,6 +1279,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	override fun onDetachedFromWindow() {
 		super.onDetachedFromWindow()
 		cancelAll()
+		stopEmojiDel()
 		sounds.release()
 	}
 }

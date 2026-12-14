@@ -192,6 +192,7 @@ class SettingsActivity : Activity() {
 
 		section("Клавиши")
 		toggle("Панель цифр (ряд цифр сверху)", prefs.numberRow) { prefs.numberRow = it }
+		toggle("Клавиша эмодзи рядом с ?123", prefs.emojiKey) { prefs.emojiKey = it }
 		toggle("Клавиша запятой рядом с пробелом", prefs.commaKey) { prefs.commaKey = it }
 		toggle("Клавиша точки рядом с пробелом", prefs.periodKey) { prefs.periodKey = it }
 		toggle("Показывать клавишу твёрдого знака (ъ)", prefs.showHardSign) { prefs.showHardSign = it }

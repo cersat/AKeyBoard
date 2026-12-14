@@ -1,6 +1,6 @@
 package com.cersat.akeyboard
 
-enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST, CLOSE, CLIP }
+enum class KeyKind { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, SYMBOLS, PAGE, SPACER, SETTINGS, SUGGEST, CLOSE, CLIP, EMOJI }
 
 /** Ряд клавиш; hf — высота ряда относительно обычной. */
 class Row(val keys: List<Key>, val hf: Float = 1f)
@@ -248,6 +248,8 @@ class BuildOptions(
 	val periodKey: Boolean = true,
 	/** Множитель ширины пробела. */
 	val spaceScale: Float = 1f,
+	/** Клавиша эмодзи рядом с ?123. */
+	val emojiKey: Boolean = true,
 )
 
 object KeyboardBuilder {
@@ -386,7 +388,8 @@ object KeyboardBuilder {
 		val bottom = ArrayList<Key>()
 		bottom.add(Key(KeyKind.SYMBOLS, if (page == 0) "?123" else "ABC", 1.5f))
 		// ?123 и Enter занимают 3 единицы, остальное зависит от включённых клавиш
-		val rest = 3f + listOf(o.langButton, o.commaKey, o.periodKey).count { it }
+		val rest = 3f + listOf(o.emojiKey, o.langButton, o.commaKey, o.periodKey).count { it }
+		if (o.emojiKey) bottom.add(Key(KeyKind.EMOJI, weight = 1f))
 		if (o.langButton) bottom.add(Key(KeyKind.LANG, weight = 1f))
 		if (o.commaKey) bottom.add(Key(KeyKind.CHAR, ",", 1f, al(SIGN_PANEL), hint = "?", grid = true))
 		bottom.add(Key(KeyKind.SPACE, weight = (units - rest) * o.spaceScale))

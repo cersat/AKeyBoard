@@ -276,6 +276,14 @@ class Prefs(context: Context) {
 	var barSettings by bool("barsettings", true)
 	var barClose by bool("barclose", true)
 
+	// ---------- эмодзи ----------
+
+	/** Клавиша эмодзи в нижнем ряду. */
+	var emojiKey by bool("emojikey", true)
+
+	/** Недавние эмодзи, по одному на строку, новые сверху. */
+	var emojiRecent by str("emojirecent", "")
+
 	// ---------- буфер обмена ----------
 
 	/** Сколько незакреплённых записей хранить. */

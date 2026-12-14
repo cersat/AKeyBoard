@@ -324,6 +324,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			KeyKind.SETTINGS -> openSettings()
 			KeyKind.CLOSE -> requestHideSelf(0)
 			KeyKind.CLIP -> toggleClipPanel()
+			KeyKind.EMOJI -> v.showEmoji()
 			else -> Unit
 		}
 		v.invalidate()
