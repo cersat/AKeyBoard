@@ -3,12 +3,15 @@ package com.cersat.akeyboard
 import android.content.ClipboardManager
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import java.util.concurrent.Executors
 
 class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 
@@ -23,6 +26,9 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private lateinit var snippets: SnippetStore
 	private var shownClips: List<ClipStore.Clip> = emptyList()
 	private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+	/** Чтение буфера идёт в фоне: система может долго отдавать текст (ссылки на файлы, большие тексты). */
+	private val clipReader = Executors.newSingleThreadExecutor()
+	private val mainHandler = Handler(Looper.getMainLooper())
 
 	/** Варианты последнего свайп-слова: по нажатию на подсказку оно заменяется. */
 	private var swipeAlts: List<String>? = null
@@ -359,14 +365,19 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 
 	private fun captureClip() {
 		if (!prefs.clipHistory) return
-		try {
-			val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-			val sensitive = cm.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
-			if (sensitive) return
-			val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-			if (!t.isNullOrBlank() && t.length <= 5000) clips.add(t, prefs.clipLimit)
-		} catch (e: Exception) {
-			// доступ к буферу может быть закрыт системой
+		val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+		clipReader.execute {
+			val t = try {
+				val sensitive = cm.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
+				if (sensitive) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+			} catch (e: Exception) {
+				// доступ к буферу может быть закрыт системой
+				null
+			}
+			if (!t.isNullOrBlank() && t.length <= 5000) mainHandler.post {
+				clips.add(t, prefs.clipLimit)
+				if (view?.panelOpen == true) refreshClipPanel()
+			}
 		}
 	}
 
@@ -378,8 +389,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			v.hidePanel()
 			return
 		}
-		captureClip()
 		shownClips = clips.list()
+		captureClip()
 		v.showPanel("Буфер обмена (точка слева закрепляет)", clipItems())
 	}
 

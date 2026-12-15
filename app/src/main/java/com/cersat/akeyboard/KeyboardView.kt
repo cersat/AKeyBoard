@@ -19,7 +19,10 @@ import android.view.WindowInsets
 import kotlin.math.abs
 
 /** Строка панели (буфер обмена). */
-class PanelItem(val text: String, val pinned: Boolean)
+class PanelItem(val text: String, val pinned: Boolean) {
+	/** Начало текста в одну строку: в строку панели всё равно больше не влезет. */
+	val line: String = text.take(300).replace('\n', ' ')
+}
 
 class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
@@ -391,9 +394,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
 	private fun fit(s: String, maxW: Float): String {
 		if (textPaint.measureText(s) <= maxW) return s
-		var t = s
-		while (t.length > 1 && textPaint.measureText("$t…") > maxW) t = t.dropLast(1)
-		return "$t…"
+		val n = textPaint.breakText(s, true, maxW - textPaint.measureText("…"), null)
+		return s.substring(0, n.coerceIn(1, s.length)) + "…"
 	}
 
 	private fun label(k: Key): String =
@@ -615,8 +617,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			textPaint.color = theme.text
 			textPaint.textSize = sp(15f)
 			textPaint.textAlign = Paint.Align.LEFT
-			val line = item.text.replace('\n', ' ')
-			canvas.drawText(fit(line, width - 2 * padSide - 88f * d), padSide + 44f * d, cy + textPaint.textSize * 0.35f, textPaint)
+			canvas.drawText(fit(item.line, width - 2 * padSide - 88f * d), padSide + 44f * d, cy + textPaint.textSize * 0.35f, textPaint)
 			textPaint.textAlign = Paint.Align.CENTER
 			prep(theme.dim, 2f * d)
 			val xx = width - padSide - 22f * d

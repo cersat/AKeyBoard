@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /** История буфера обмена: новые сверху, закреплённые всегда выше остальных. */
 class ClipStore(private val context: Context) {
@@ -27,13 +28,20 @@ class ClipStore(private val context: Context) {
 		}
 	}
 
+	/** Запись файла в фоне, чтобы не тормозить клавиатуру; задачи идут по очереди. */
+	private val writer = Executors.newSingleThreadExecutor()
+
 	private fun save() {
-		try {
-			val a = JSONArray()
-			for (c in items) a.put(JSONObject().put("t", c.text).put("p", c.pinned))
-			file.writeText(a.toString())
-		} catch (e: Exception) {
-			// не удалось сохранить, история останется в памяти
+		val a = JSONArray()
+		for (c in items) a.put(JSONObject().put("t", c.text).put("p", c.pinned))
+		val data = a.toString()
+		val f = file
+		writer.execute {
+			try {
+				f.writeText(data)
+			} catch (e: Exception) {
+				// не удалось сохранить, история останется в памяти
+			}
 		}
 	}
 
@@ -41,6 +49,7 @@ class ClipStore(private val context: Context) {
 	fun list(): List<Clip> = items.filter { it.pinned } + items.filter { !it.pinned }
 
 	fun add(text: String, limit: Int = 40) {
+		if (items.firstOrNull()?.text == text && items.count { !it.pinned } <= limit) return
 		val old = items.firstOrNull { it.text == text }
 		val pinned = old?.pinned ?: false
 		if (old != null) items.remove(old)
