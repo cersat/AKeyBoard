@@ -11,8 +11,8 @@ android {
 		applicationId = "com.cersat.akeyboard"
 		minSdk = 24
 		targetSdk = 34
-		versionCode = 107
-		versionName = "0.1.7"
+		versionCode = 108
+		versionName = "0.1.8"
 	}
 
 	val keystorePath = System.getenv("KEYSTORE_FILE")

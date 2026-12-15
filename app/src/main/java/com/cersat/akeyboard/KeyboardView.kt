@@ -138,6 +138,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 	private var panelScroll = 0f
 	private var panelBar = false
 	private var pActive = false
+	private var pDownX = 0f
 	private var pDownY = 0f
 	private var pLastY = 0f
 	private var pScrolled = false
@@ -617,7 +618,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 			textPaint.color = theme.text
 			textPaint.textSize = sp(15f)
 			textPaint.textAlign = Paint.Align.LEFT
-			canvas.drawText(fit(item.line, width - 2 * padSide - 88f * d), padSide + 44f * d, cy + textPaint.textSize * 0.35f, textPaint)
+			canvas.drawText(fit(item.line, width - 2 * padSide - 100f * d), padSide + 44f * d, cy + textPaint.textSize * 0.35f, textPaint)
 			textPaint.textAlign = Paint.Align.CENTER
 			prep(theme.dim, 2f * d)
 			val xx = width - padSide - 22f * d
@@ -632,12 +633,17 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		when (e.actionMasked) {
 			MotionEvent.ACTION_DOWN -> {
 				pActive = true
+				pDownX = e.x
 				pDownY = e.y
 				pLastY = e.y
 				pScrolled = false
 			}
 			MotionEvent.ACTION_MOVE -> if (pActive) {
-				if (abs(e.y - pDownY) > 8f * d) pScrolled = true
+				// дрожание пальца при нажатии не считается прокруткой, а без прокрутки нечего и отменять
+				if (!pScrolled && maxScroll() > 0f && abs(e.y - pDownY) > 16f * d) {
+					pScrolled = true
+					pLastY = e.y
+				}
 				if (pScrolled) {
 					panelScroll = (panelScroll - (e.y - pLastY)).coerceIn(0f, maxScroll())
 					invalidate()
@@ -645,7 +651,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 				pLastY = e.y
 			}
 			MotionEvent.ACTION_UP -> {
-				if (pActive && !pScrolled) panelTap(e.x, e.y)
+				// нажатие считается по точке касания, а не отпускания: палец мог съехать на соседнюю строку
+				if (pActive && !pScrolled) panelTap(pDownX, pDownY)
 				pActive = false
 			}
 			MotionEvent.ACTION_CANCEL -> pActive = false
@@ -665,7 +672,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 		feedback(KeyKind.CHAR)
 		when {
 			x < padSide + 44f * d -> listener?.onPanelPin(idx)
-			x > width - padSide - 44f * d -> listener?.onPanelDelete(idx)
+			x > width - padSide - 56f * d -> listener?.onPanelDelete(idx)
 			else -> listener?.onPanelPick(idx)
 		}
 	}

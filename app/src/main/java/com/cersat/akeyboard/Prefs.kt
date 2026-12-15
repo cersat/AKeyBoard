@@ -127,6 +127,9 @@ class Prefs(context: Context) {
 		get() = sp.getBoolean("cliphistory", true)
 		set(v) = sp.edit().putBoolean("cliphistory", v).apply()
 
+	/** Последний текст, уже взятый из системного буфера: открытие панели не добавляет его снова. */
+	var clipSeen by str("clipseen", "")
+
 	var snippetsOn: Boolean
 		get() = sp.getBoolean("snippets", true)
 		set(v) = sp.edit().putBoolean("snippets", v).apply()

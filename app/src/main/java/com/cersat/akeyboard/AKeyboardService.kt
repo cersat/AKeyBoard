@@ -25,7 +25,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 	private lateinit var clips: ClipStore
 	private lateinit var snippets: SnippetStore
 	private var shownClips: List<ClipStore.Clip> = emptyList()
-	private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+	private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip(true) }
 	/** Чтение буфера идёт в фоне: система может долго отдавать текст (ссылки на файлы, большие тексты). */
 	private val clipReader = Executors.newSingleThreadExecutor()
 	private val mainHandler = Handler(Looper.getMainLooper())
@@ -363,7 +363,13 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 
 	// ---------- буфер обмена ----------
 
-	private fun captureClip() {
+	/**
+	 * Читает системный буфер и добавляет текст в историю.
+	 * changed = true: буфер только что изменился (новое копирование), текст добавляется всегда.
+	 * changed = false: проверка при открытии панели, текст добавляется, только если его ещё не брали,
+	 * иначе удалённая крестиком запись, которая всё ещё лежит в системном буфере, возвращалась бы.
+	 */
+	private fun captureClip(changed: Boolean) {
 		if (!prefs.clipHistory) return
 		val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
 		clipReader.execute {
@@ -375,6 +381,8 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 				null
 			}
 			if (!t.isNullOrBlank() && t.length <= 5000) mainHandler.post {
+				if (!changed && t == prefs.clipSeen) return@post
+				prefs.clipSeen = t
 				clips.add(t, prefs.clipLimit)
 				if (view?.panelOpen == true) refreshClipPanel()
 			}
@@ -390,7 +398,7 @@ class AKeyboardService : InputMethodService(), KeyboardView.Listener {
 			return
 		}
 		shownClips = clips.list()
-		captureClip()
+		captureClip(false)
 		v.showPanel("Буфер обмена (точка слева закрепляет)", clipItems())
 	}
 
